@@ -26,6 +26,9 @@ public struct FamilyRequest {
     public var imagePath: String? { imagePaths.first }
     /// LTX: the picture a clip ends on (its last frame), with or without `imagePath` to start from.
     public var lastImagePath: String?
+    /// LTX: the pictures a clip passes through between its first and its last frame, each at a
+    /// pixel frame (`LTXKeyframes.resolved` settles them on the clip's length).
+    public var keyframes: [KeyframeSpec] = []
     /// Upscalers: the factor the picture's shorter side is scaled by, the softening before (0–1).
     public var upscale: Double?
     public var softness: Double?

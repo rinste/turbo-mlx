@@ -29,6 +29,20 @@ public struct ModelSpec: Decodable, Equatable {
     public var key: String { "\(family)|\(path)|\(variant ?? "")" + (quantize.map { "|q\($0)" } ?? "") }
 }
 
+/// An image a clip passes through (LTX's keyframes): its file, the pixel frame it is bound to, and
+/// how firmly it holds there, 0 to 1 (1 when absent: the image's tokens kept clean throughout).
+public struct KeyframeSpec: Decodable, Equatable {
+    public let path: String
+    public let frame: Int
+    public let strength: Double?
+
+    public init(path: String, frame: Int, strength: Double? = nil) {
+        self.path = path
+        self.frame = frame
+        self.strength = strength
+    }
+}
+
 /// One image to generate.
 public struct GenerationParams: Decodable {
     public let prompt: String
@@ -51,6 +65,9 @@ public struct GenerationParams: Decodable {
     public let image: String?
     /// LTX: the image the clip ends on, with or without `image` to start from.
     public let lastImage: String?
+    /// LTX: the images the clip passes through between its first and its last frame, each at a
+    /// pixel frame of the clip asked for (`frames`; a negative one counts back from its end).
+    public let keyframes: [KeyframeSpec]?
     /// The pictures an image is edited from, in order, for the families that read several (FLUX.2
     /// Klein, Qwen-Image Edit); taken over `image` when there are any.
     public let images: [String]?

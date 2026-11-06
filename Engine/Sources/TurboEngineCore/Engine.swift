@@ -142,6 +142,7 @@ public final class Engine {
                 request.autoDuration = params.autoDuration ?? false
                 request.quality = params.quality ?? false
                 request.lastImagePath = params.lastImage
+                request.keyframes = params.keyframes ?? []
                 try generateVideo(video, request: request, id: id, spec: spec, params: params, started: started)
                 return
             }
@@ -229,8 +230,14 @@ public final class Engine {
         // A length left to the model is settled now that the prompt is encoded, and reported with
         // the first step so the app can plan the clip it will get.
         var request = request
+        let asked = request.frames
         request.frames = try model.resolvedFrames(request)
         request.autoDuration = false
+        // The keyframes, given on the clip asked for, on the clip it will be: from its end when
+        // negative, moved in proportion when the model picked another length.
+        if !request.keyframes.isEmpty {
+            request.keyframes = try LTXKeyframes.resolved(request.keyframes, frames: request.frames ?? 121, asked: asked)
+        }
         let totalSteps = model.totalSteps(request)
         // A clip stopped or failed halfway leaves no partial MP4 behind.
         var clip: GeneratedClip?
@@ -268,7 +275,7 @@ public final class Engine {
 
         emitter.emit("phase", ["id": id, "phase": "encoding_video"])
         guard let writer, let clip else { throw VideoOutput.OutputError.cannotWrite("no frames were decoded") }
-        let inputs = params.imagePaths + (params.lastImage.map { [$0] } ?? [])
+        let inputs = params.imagePaths + request.keyframes.map(\.path) + (params.lastImage.map { [$0] } ?? [])
         let source = Provenance.sourceType(inputs: inputs.map { URL(fileURLWithPath: $0) })
         do {
             try writer.finish()

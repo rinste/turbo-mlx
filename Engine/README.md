@@ -285,6 +285,25 @@ clip (the first frame, pinned, 28.5 dB from its own through the same measure), a
 ltx-2-mlx reports between its first and last frames: past the first, an image is a strong hint,
 not a pin.
 
+Keyframes (6 November 2026, `keyframes` in a request: a list of `{path, frame, strength}`, beside
+`image` and `last_image` or without them): the images a clip passes through between its first and
+its last frame, each bound as the last one is, `VideoConditionByKeyframeIndex` at its pixel frame
+(`generate --image key.png <frame> <strength>` in ltx-2-mlx, which binds every image past frame 0
+so). A frame counts on the clip asked for, from its end when negative; with `auto_duration` it is
+moved in proportion to the length the model picks (`LTXKeyframes.resolved`, which refuses one
+outside 1 … the last frame, or a strength outside 0 … 1). Any pixel frame will do: an appended
+image is not tied to the latent grid, as a replaced one is (frame 0, or 1 + 8k upstream). Each is
+encoded at each stage's size and appended after the clip's tokens (and the last image's) with its
+own positions, its denoise mask `1 − strength` (absent, 1: preserved throughout, the last image's
+own), clean in the latent as in the clean latent (`legacy_scalar_blend`); the attention stays
+unmasked, and each adds a latent frame of tokens to every pass. Without keyframes nothing changes:
+`ltx25-kf` and `ltx25-last` verify as before. A 4-second 704 × 448 clip from the hedgehog pair
+(the 2.5 4-bit pack, Fast, seed 7) with the first picture mirrored as a keyframe at frame 48 has
+that frame 26.0 dB from it (9.6 dB without the keyframe), about what the last frame keeps from
+its own (25.3 dB): the clip comes to it from frame 24 (14.9 dB) and leaves it by frame 72, without
+standing still round it. At strength 0.8 the frame is 25.7 dB from it, at 0.6 24.2 dB, the clip no
+freer round it: at 1 it stays closest.
+
 ltx-2-mlx 0.16.1 (31 October 2026, the revision now pinned) brings two of the reference's fixes,
 both following Lightricks' LTX-2. LTX-2.5's distilled stage 2 runs the ancestral sampler too (as
 upstream since v1.4.0), on noise of its own (seed + 20000; stage 1's is seed + 10000, the

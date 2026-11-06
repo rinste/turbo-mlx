@@ -374,7 +374,12 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
 
         let reference = try request.imagePath.map { try LTXReferenceImage(path: $0) }
         let ending = try request.lastImagePath.map { try LTXReferenceImage(path: $0) }
-        var encoder: LTXVideoEncoder? = reference == nil && ending == nil ? nil : try videoEncoder()
+        // The images the clip passes through, at their frames (settled on the clip's length by
+        // `LTXKeyframes.resolved`), each held as firmly as asked.
+        let keyframes = try request.keyframes.map { key in
+            (image: try LTXReferenceImage(path: key.path), frame: min(max(key.frame, 1), geometry.frames - 1), strength: key.strength ?? 1)
+        }
+        var encoder: LTXVideoEncoder? = reference == nil && ending == nil && keyframes.isEmpty ? nil : try videoEncoder()
 
         // Stage 1: half resolution, from noise.
         phase(.denoising)
@@ -392,6 +397,14 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
             video1 = Self.appendingKeyframe(video1, tokens: tokens)
             videoPositions1 = concatenated([videoPositions1, Self.keyframePositions(
                 frame: geometry.frames - 1, height: h1, width: w1, fps: geometry.fps)], axis: 1)
+        }
+        if let encoder {
+            for key in keyframes {
+                let tokens = key.image.tokens(width: w1 * 32, height: h1 * 32, encoder: encoder)
+                video1 = Self.appendingKeyframe(video1, tokens: tokens, strength: key.strength)
+                videoPositions1 = concatenated([videoPositions1, Self.keyframePositions(
+                    frame: key.frame, height: h1, width: w1, fps: geometry.fps)], axis: 1)
+            }
         }
         let audio1 = Self.initialState(shape: [1, audioTokens, 128], seed: request.seed + 1)
         var step = 0
@@ -437,6 +450,14 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
             video2 = Self.appendingKeyframe(video2, tokens: tokens)
             videoPositions2 = concatenated([videoPositions2, Self.keyframePositions(
                 frame: geometry.frames - 1, height: h2, width: w2, fps: geometry.fps)], axis: 1)
+        }
+        if let encoder {
+            for key in keyframes {
+                let tokens = key.image.tokens(width: w2 * 32, height: h2 * 32, encoder: encoder)
+                video2 = Self.appendingKeyframe(video2, tokens: tokens, strength: key.strength)
+                videoPositions2 = concatenated([videoPositions2, Self.keyframePositions(
+                    frame: key.frame, height: h2, width: w2, fps: geometry.fps)], axis: 1)
+            }
         }
         encoder = nil
         let audio2 = Self.renoisedMasked(audioLatent, sigma: start, seed: request.seed + LTXConfig.stage2SeedOffset)
@@ -517,13 +538,16 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
         return LTXLatentState(latent: latent, clean: clean, mask: mask, uniform: false)
     }
 
-    /// `VideoConditionByKeyframeIndex` at strength 1: an image's tokens appended after the clip's,
-    /// in the latent and the clean latent, and preserved (mask 0, float32). They get no keyframe
-    /// marker and the attention stays unmasked; the denoised clip is the tokens before them.
-    static func appendingKeyframe(_ state: LTXLatentState, tokens: MLXArray) -> LTXLatentState {
+    /// `VideoConditionByKeyframeIndex`: an image's tokens appended after the clip's, in the latent
+    /// and the clean latent (`legacy_scalar_blend`: clean in both, whatever the strength), their
+    /// denoise mask `1 − strength` (float32): at 1, the last frame's, preserved throughout. They get
+    /// no keyframe marker and the attention stays unmasked; the denoised clip is the tokens before them.
+    static func appendingKeyframe(_ state: LTXLatentState, tokens: MLXArray, strength: Double = 1) -> LTXLatentState {
         let latent = concatenated([state.latent, tokens.asType(state.latent.dtype)], axis: 1)
         let clean = concatenated([state.clean, tokens.asType(state.clean.dtype)], axis: 1)
-        let mask = concatenated([state.mask.asType(.float32), MLXArray.zeros([1, tokens.shape[1], 1], dtype: .float32)], axis: 1)
+        let held = strength >= 1 ? MLXArray.zeros([1, tokens.shape[1], 1], dtype: .float32)
+            : MLXArray.ones([1, tokens.shape[1], 1], dtype: .float32) * Float(1 - strength)
+        let mask = concatenated([state.mask.asType(.float32), held], axis: 1)
         return LTXLatentState(latent: latent, clean: clean, mask: mask, uniform: false)
     }
 
