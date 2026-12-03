@@ -157,15 +157,22 @@ jobs:
           # A reader that is gone before it writes (as `| head -1` soon is) does not make it crash.
           "$turbo" models --json | (exec 0<&-; sleep 2)
           test "${PIPESTATUS[0]}" = 0
-          # Not downloaded: exit 3, with the command that downloads it, nothing on stdout.
+          # A model not downloaded: nothing on stdout, and the reason with its exit code. Memory is
+          # judged first, and the runners' 7 GB hold no model: exit 4; on a Mac with 16 GB, exit 3
+          # with the command that downloads it.
           set +e
           "$turbo" generate z-image-turbo-mflux-q4 "a lighthouse" --models-dir "$RUNNER_TEMP/empty" > out.txt 2> err.txt
           code=$?
           set -e
           cat err.txt
-          test "$code" = 3
           test ! -s out.txt
-          grep -q "turbo download mflux-community/z-image-turbo-mflux-q4" err.txt
+          if python3 -c "import json, sys; sys.exit(0 if json.load(open('doctor.json'))['memory_gb'] >= 16 else 1)"; then
+            test "$code" = 3
+            grep -q "turbo download mflux-community/z-image-turbo-mflux-q4" err.txt
+          else
+            test "$code" = 4
+            grep -q "needs a Mac with more memory" err.txt
+          fi
 
       - name: Build the sealed app, which must not carry turbo
         run: |
