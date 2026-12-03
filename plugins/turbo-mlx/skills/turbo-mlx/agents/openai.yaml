@@ -1,0 +1,6 @@
+interface:
+  display_name: "Turbo MLX"
+  short_description: "Images, video with sound, songs, sound effects, 3D and upscales on this Mac with the turbo command line"
+  default_prompt: "Make an image with Turbo MLX"
+policy:
+  allow_implicit_invocation: true

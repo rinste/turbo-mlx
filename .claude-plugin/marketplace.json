@@ -1,0 +1,18 @@
+{
+  "name": "turbo-mlx",
+  "owner": {
+    "name": "Stefano Rinaldo",
+    "url": "https://github.com/rinste"
+  },
+  "description": "Turbo MLX: local image, video and music generation on Apple silicon, for coding agents",
+  "metadata": {
+    "description": "Turbo MLX: local image, video and music generation on Apple silicon, for coding agents"
+  },
+  "plugins": [
+    {
+      "name": "turbo-mlx",
+      "source": "./plugins/turbo-mlx",
+      "description": "Generate images, video with sound, songs, sound effects, 3D objects and upscales on your Mac with the Turbo MLX turbo command line. Nothing leaves the Mac."
+    }
+  ]
+}

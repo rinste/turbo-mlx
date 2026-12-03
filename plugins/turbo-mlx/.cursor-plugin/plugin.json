@@ -1,0 +1,23 @@
+{
+  "name": "turbo-mlx",
+  "displayName": "Turbo MLX",
+  "version": "1.0.0",
+  "description": "Generate images, video with sound, songs, sound effects, 3D objects and upscales on your Mac with the Turbo MLX turbo command line. Nothing leaves the Mac.",
+  "author": {
+    "name": "Stefano Rinaldo",
+    "url": "https://github.com/rinste"
+  },
+  "homepage": "https://github.com/rinste/turbo-mlx",
+  "repository": "https://github.com/rinste/turbo-mlx",
+  "license": "MIT",
+  "keywords": [
+    "mlx",
+    "apple-silicon",
+    "image-generation",
+    "video-generation",
+    "music",
+    "local-ai",
+    "cli",
+    "macos"
+  ]
+}
