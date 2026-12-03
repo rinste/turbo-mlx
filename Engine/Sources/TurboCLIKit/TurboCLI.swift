@@ -410,7 +410,9 @@ struct Session {
         if let existing = try? FileManager.default.destinationOfSymbolicLink(atPath: link.path) {
             // Only a link to a Turbo MLX turbo is replaced (an earlier `turbo link`, another build):
             // one inside an app, or beside its turbo-engine.
-            let besideEngine = URL(fileURLWithPath: existing).deletingLastPathComponent().appending(path: "turbo-engine")
+            // A relative link is relative to its own folder, not to where turbo runs.
+            let resolved = existing.hasPrefix("/") ? URL(fileURLWithPath: existing) : folder.appending(path: existing).standardizedFileURL
+            let besideEngine = resolved.deletingLastPathComponent().appending(path: "turbo-engine")
             guard existing == target || existing.hasSuffix(".app/Contents/MacOS/turbo")
                     || FileManager.default.fileExists(atPath: besideEngine.path) else {
                 throw CLIError.usage("\(link.path) links to \(existing), another turbo: remove it first, or link into another folder")

@@ -328,6 +328,23 @@ import Testing
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: bin.appending(path: "turbo").path) == binary.path)
     }
 
+    /// A relative link is read from the link's folder, wherever turbo runs from.
+    @Test func linkReadsARelativeLinkFromItsFolder() throws {
+        let scratch = Scratch()
+        var environment = environment(scratch)
+        let binary = scratch.url.appending(path: "Turbo MLX.app/Contents/MacOS/turbo")
+        write("#!/bin/sh", to: binary)
+        environment.executablePath = binary.path
+        let built = scratch.url.appending(path: "build/bin/turbo")
+        write("#!/bin/sh", to: built)
+        write("#!/bin/sh", to: built.deletingLastPathComponent().appending(path: "turbo-engine"))
+        let bin = scratch.url.appending(path: "bin", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: bin.appending(path: "turbo").path, withDestinationPath: "../build/bin/turbo")
+        let captured = Captured()
+        #expect(run(["link", bin.path], environment, captured: captured) == 0, "\(captured.err)")
+    }
+
     /// LTX's Quality mode has its own steps and guidance: --json says so.
     @Test func modelsJSONDescribesQualityMode() {
         let scratch = Scratch()
