@@ -149,9 +149,14 @@ jobs:
           EOF
           "$turbo" models --json > models.json
           python3 -c "import json; rows = json.load(open('models.json')); assert len(rows) >= 17, len(rows); print(len(rows), 'models')"
-          # Linked onto a PATH, it still finds its Metal library through the link.
+          "$turbo" --version | grep "Turbo MLX"
+          # Linked onto a PATH and called by name, it still finds its Metal library through the link.
           "$turbo" link "$RUNNER_TEMP/bin"
-          "$RUNNER_TEMP/bin/turbo" doctor --json | grep -q mlx-swift_Cmlx.bundle
+          PATH="$RUNNER_TEMP/bin:$PATH" turbo doctor --json > linked.json
+          grep mlx-swift_Cmlx.bundle linked.json
+          # A reader that stops early (head) does not make it crash.
+          "$turbo" models | head -1
+          test "${PIPESTATUS[0]}" = 0
           # Not downloaded: exit 3, with the command that downloads it, nothing on stdout.
           set +e
           "$turbo" generate z-image-turbo-mflux-q4 "a lighthouse" --models-dir "$RUNNER_TEMP/empty" > out.txt 2> err.txt

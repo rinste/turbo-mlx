@@ -16,9 +16,11 @@ public struct Console: Sendable {
         self.errIsTerminal = errIsTerminal
     }
 
+    /// stdout and stderr. A reader that went away (`turbo models | head -1`) is not an error:
+    /// `write(_:)` would raise on the closed pipe and stop the process, `write(contentsOf:)` throws.
     public static var standard: Console {
-        Console(out: { text in FileHandle.standardOutput.write(Data(text.utf8)) },
-                err: { text in FileHandle.standardError.write(Data(text.utf8)) },
+        Console(out: { text in try? FileHandle.standardOutput.write(contentsOf: Data(text.utf8)) },
+                err: { text in try? FileHandle.standardError.write(contentsOf: Data(text.utf8)) },
                 errIsTerminal: isatty(STDERR_FILENO) == 1)
     }
 
