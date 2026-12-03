@@ -6,6 +6,11 @@
 # Engine/turbo-engine.entitlements, which make it inherit the app's sandbox: a sandboxed app
 # can only start a helper that does.
 #
+# `turbo`, the command-line tool, goes beside it in the GitHub build: signed without the sandbox,
+# as a command-line tool is, so that a terminal (or a coding agent) can run it; it reaches the
+# Metal library in Contents/Resources the same way. The sealed build leaves it out: every
+# executable of a sandboxed app sold on the App Store must be sandboxed.
+#
 # The app cannot generate images without it, so a failure here fails the build. The engine is
 # rebuilt only when Engine/ (its dependencies included) or build-engine.sh changed since the copy
 # in the bundle; the first build takes a few minutes (MLX's C++ core and Metal kernels), the next
@@ -16,12 +21,15 @@ cd "$SRCROOT"
 BIN_DIR="$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH"
 RES_DIR="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
 ENGINE="$BIN_DIR/turbo-engine"
+CLI="$BIN_DIR/turbo"
 ENTITLEMENTS="$SRCROOT/Engine/turbo-engine.entitlements"
+WITH_CLI=1
+[[ "${TURBO_MLX_CHANNEL:-}" == sealed ]] && WITH_CLI=0
 
 # Its sources, the resolved dependencies (a new mlx-swift must not ship an old engine) and how it
 # is built.
-if [[ -x "$ENGINE" && -z "$(find Engine/Package.swift Engine/Package.resolved Engine/Sources "$ENTITLEMENTS" \
-      scripts/build-engine.sh -newer "$ENGINE" | head -1)" ]]; then
+if [[ -x "$ENGINE" && ( $WITH_CLI == 0 || -x "$CLI" ) && -z "$(find Engine/Package.swift Engine/Package.resolved \
+      Engine/Sources TurboMLX/Models TurboMLX/Services "$ENTITLEMENTS" scripts/build-engine.sh -newer "$ENGINE" | head -1)" ]]; then
   print "turbo-engine is up to date in $WRAPPER_NAME"
   exit 0
 fi
@@ -29,10 +37,10 @@ fi
 # The engine's own xcodebuild must not inherit this build's settings (SDKROOT, ARCHS,
 # TOOLCHAINS…), which a build phase gets in its environment; it keeps only what finds Xcode.
 if ! env -i HOME="$HOME" USER="${USER:-}" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
-      ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} \
+      ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} TURBO_MLX_SKIP_CLI=$(( 1 - WITH_CLI )) \
       /bin/zsh scripts/build-engine.sh "$BIN_DIR" "$RES_DIR"; then
   print "error: turbo-engine did not build; its xcodebuild output is above"
-  rm -f "$ENGINE"
+  rm -f "$ENGINE" "$CLI"
   exit 1
 fi
 
@@ -47,14 +55,18 @@ if [[ "${CODE_SIGNING_ALLOWED:-NO}" == YES && -n "${EXPANDED_CODE_SIGN_IDENTITY:
   engine_id=()
   [[ "${TURBO_MLX_CHANNEL:-}" == sealed ]] && engine_id=(--identifier "$PRODUCT_BUNDLE_IDENTIFIER.turbo-engine")
   [[ -n "${OTHER_CODE_SIGN_FLAGS:-}" ]] && flags+=(${=OTHER_CODE_SIGN_FLAGS})
-  for item in "$RES_DIR"/*.bundle(N) "$ENGINE"; do
+  tools=("$ENGINE")
+  [[ $WITH_CLI == 1 ]] && tools+=("$CLI")
+  for item in "$RES_DIR"/*.bundle(N) "${tools[@]}"; do
     extra=()
     [[ "$item" == "$ENGINE" ]] && extra=(--entitlements "$ENTITLEMENTS" "${engine_id[@]}")
+    # No entitlements at all: a tool with the sandbox's `inherit` dies when a shell starts it.
+    [[ "$item" == "$CLI" ]] && extra=(--identifier "$PRODUCT_BUNDLE_IDENTIFIER.turbo")
     codesign "${flags[@]}" "${extra[@]}" "$item" || {
       print "error: could not sign ${item:t}"
-      rm -f "$ENGINE"
+      rm -f "$ENGINE" "$CLI"
       exit 1
     }
   done
 fi
-print "Embedded turbo-engine in $WRAPPER_NAME"
+print "Embedded turbo-engine$( [[ $WITH_CLI == 1 ]] && print " and turbo") in $WRAPPER_NAME"
