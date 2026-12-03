@@ -121,6 +121,22 @@ import Testing
         #expect(captured.err.contains("nowhere.png"))
     }
 
+    @Test func aSongsLyricsComeFromTheirFile() {
+        let scratch = Scratch()
+        let song = catalogModel("mlx-community/MiniMax-Music3-4bit")
+        install(song, in: scratch.hub)
+        let environment = environment(scratch)
+        write("[verse]\nla la la\n", to: environment.currentDirectory.appending(path: "song.txt"))
+        let backend = FakeBackend()
+        let captured = Captured()
+        let code = run(["generate", "MiniMax-Music3-4bit", "indie pop", "--lyrics-file", "song.txt"], environment,
+                       backend: backend, captured: captured)
+        #expect(code == 0, "\(captured.err)")
+        #expect((backend.commands.first?["params"] as? [String: Any])?["lyrics"] as? String == "[verse]\nla la la")
+        #expect(run(["generate", "MiniMax-Music3-4bit", "indie pop", "--lyrics-file", "gone.txt"], environment,
+                    captured: Captured()) == ExitCode.usage.rawValue)
+    }
+
     @Test func modelsListsTheCatalogWithWhatIsInstalled() {
         let scratch = Scratch()
         install(zImage, in: scratch.hub)

@@ -189,6 +189,12 @@ struct Session {
         options.images = try options.images.map(existingFile)
         options.lastImage = try options.lastImage.map(existingFile)
         if let lora = options.lora { options.lora?.path = try existingFile(lora.path) }
+        if let file = options.lyricsFile {
+            guard let text = try? String(contentsOfFile: try existingFile(file), encoding: .utf8) else {
+                throw CLIError.usage("cannot read the lyrics in \(file)")
+            }
+            options.lyrics = text
+        }
         let plan = try GenerationPlan(options: options, model: model, memory: environment.memory, pictureSize: Self.pictureSize)
 
         // The model, downloaded only when asked: models are gigabytes.

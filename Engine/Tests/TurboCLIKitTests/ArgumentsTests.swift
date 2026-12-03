@@ -31,6 +31,15 @@ import Testing
         #expect(options.json && options.yes && options.wait)
     }
 
+    /// Files are read when the command runs, not when it is parsed: `--help` and a typo must not
+    /// depend on them.
+    @Test func lyricsFileIsAPathUntilTheCommandRuns() throws {
+        let parsed = try Arguments.parse(["generate", "MiniMax-Music3-4bit", "pop", "--lyrics-file", "/nowhere/song.txt"])
+        guard case .generate(let options) = parsed.command else { Issue.record("not a generate"); return }
+        #expect(options.lyricsFile == "/nowhere/song.txt")
+        #expect(throws: CLIError.self) { try Arguments.parse(["generate", "m", "p", "--lyrics", "la", "--lyrics-file", "a.txt"]) }
+    }
+
     @Test func sizeIsWidthByHeight() throws {
         let parsed = try Arguments.parse(["generate", "m", "p", "--size", "1280x720"])
         guard case .generate(let options) = parsed.command else { Issue.record("not a generate"); return }

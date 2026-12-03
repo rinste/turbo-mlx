@@ -82,8 +82,13 @@ import Testing
                 count += 1
                 do {
                     let parsed = try Arguments.parse(command)
-                    if case .generate(let options) = parsed.command, !options.model.hasPrefix("<"), !options.model.hasPrefix("$") {
-                        _ = try ModelResolver.resolve(options.model, in: ModelCatalog.builtIn)
+                    let model: String? = switch parsed.command {
+                    case .generate(let options): options.model
+                    case .download(let model, _, _), .remove(let model, _): model
+                    default: nil
+                    }
+                    if let model, !model.hasPrefix("<") {
+                        _ = try ModelResolver.resolve(model, in: ModelCatalog.builtIn)
                     }
                 } catch {
                     Issue.record("\(document.lastPathComponent): turbo \(command.joined(separator: " ")) → \(error)")

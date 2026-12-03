@@ -32,6 +32,7 @@ struct GenerateOptions: Equatable, Sendable {
     var halfPrecision = false
     var transparent = false
     var lyrics: String?
+    var lyricsFile: String?
     var instrumental = false
     var gaussians: Int?
     var objectMode: String?
@@ -187,7 +188,7 @@ enum Arguments {
             case "--half-precision": options.halfPrecision = true
             case "--transparent": options.transparent = true
             case "--lyrics": options.lyrics = try reader.value(option)
-            case "--lyrics-file": options.lyrics = try reader.file(option)
+            case "--lyrics-file": options.lyricsFile = try reader.value(option)
             case "--instrumental": options.instrumental = true
             case "--gaussians": options.gaussians = try reader.integer(option, in: 32_768...1_048_576)
             case "--object-mode":
@@ -251,6 +252,9 @@ enum Arguments {
         if options.size != nil, options.aspect != nil || options.resolution != nil {
             throw CLIError.usage("--size sets both sides: it does not go with --aspect or --resolution")
         }
+        if options.lyrics != nil, options.lyricsFile != nil {
+            throw CLIError.usage("--lyrics gives the words, --lyrics-file a file of them: give one of them")
+        }
         if options.output != nil, options.outDirectory != nil {
             throw CLIError.usage("--out names the file, --out-dir the folder: give one of them")
         }
@@ -312,14 +316,6 @@ enum Arguments {
                 throw CLIError.usage("\(option) is a number from \(format(range.lowerBound)) to \(format(range.upperBound)), not \(text)")
             }
             return number
-        }
-
-        mutating func file(_ option: String) throws -> String {
-            let path = (try value(option) as NSString).expandingTildeInPath
-            guard let text = try? String(contentsOfFile: path, encoding: .utf8) else {
-                throw CLIError.usage("\(option): cannot read \(path)")
-            }
-            return text
         }
 
         mutating func positional(_ what: String) throws -> String {

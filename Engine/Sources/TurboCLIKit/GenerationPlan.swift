@@ -83,7 +83,7 @@ struct GenerationPlan {
         if options.upscale != nil || options.softness != nil, !family.isUpscaler {
             throw CLIError.usage("--scale and --softness are the upscaler's: turbo upscale")
         }
-        if options.lyrics != nil || options.instrumental, !family.isSong {
+        if options.lyrics != nil || options.lyricsFile != nil || options.instrumental, !family.isSong {
             throw CLIError.usage("--lyrics and --instrumental are for songs (MiniMax-Music3)")
         }
         if options.fps != nil, family.media != .video { throw CLIError.usage("--fps is for clips") }
