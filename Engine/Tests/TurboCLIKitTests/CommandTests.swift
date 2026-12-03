@@ -137,6 +137,45 @@ import Testing
                     captured: Captured()) == ExitCode.usage.rawValue)
     }
 
+    /// Memory is judged before anything is downloaded: a request this Mac can never hold must not
+    /// pull 30 GB first.
+    @Test func notEnoughMemoryComesBeforeTheDownload() {
+        let scratch = Scratch()
+        let fetcher = FakeFetcher()
+        let captured = Captured()
+        let code = run(["generate", "ltx-2.3-mlx-q8", "waves", "--yes"], environment(scratch, memory: 16), fetcher: fetcher, captured: captured)
+        #expect(code == ExitCode.notEnoughMemory.rawValue, "\(captured.err)")
+        #expect(fetcher.requests.isEmpty)
+    }
+
+    /// The app's engine keeps its last model in memory between jobs: that memory is not this one's.
+    @Test func theAppsResidentModelCountsAgainstTheMemory() {
+        let scratch = Scratch()
+        install(zImage, in: scratch.hub)
+        var environment = environment(scratch, memory: 24)
+        environment.memoryHeldElsewhere = { 18 }
+        let backend = FakeBackend()
+        let captured = Captured()
+        let code = run(["generate", "z-image-turbo-mflux-q4", "a fox"], environment, backend: backend, captured: captured)
+        #expect(code == ExitCode.notEnoughMemory.rawValue)
+        #expect(backend.commands.isEmpty)
+    }
+
+    /// --quality on a clip model not downloaded yet fetches the model, its companion and the
+    /// Quality file, not the Quality file alone (which can never complete the model).
+    @Test func downloadQualityOfAModelNotDownloadedFetchesItAll() {
+        let scratch = Scratch()
+        let ltx = catalogModel("dgrauet/ltx-2.3-mlx-q4")
+        let fetcher = FakeFetcher()
+        let captured = Captured()
+        #expect(run(["download", "ltx-2.3-mlx-q4", "--quality"], environment(scratch), fetcher: fetcher, captured: captured) == 0,
+                "\(captured.err)")
+        let patterns = fetcher.requests.flatMap { $0.flatMap(\.patterns) }
+        #expect(patterns.contains("transformer-dev.safetensors"))
+        #expect(fetcher.requests.flatMap { $0.map(\.repo) }.contains(ltx.family.companion!.repo))
+        #expect(fetcher.requests.flatMap { $0.flatMap(\.patterns) }.contains { $0.contains("distilled") })
+    }
+
     @Test func modelsListsTheCatalogWithWhatIsInstalled() {
         let scratch = Scratch()
         install(zImage, in: scratch.hub)
@@ -255,5 +294,28 @@ import Testing
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == binary.path)
         // Again is fine: the link is replaced, not duplicated.
         #expect(run(["link", bin.path], environment, captured: Captured()) == 0)
+    }
+
+    /// Another program called turbo (Turborepo's) is never replaced.
+    @Test func linkLeavesAnotherTurboAlone() throws {
+        let scratch = Scratch()
+        var environment = environment(scratch)
+        let binary = scratch.url.appending(path: "Turbo MLX.app/Contents/MacOS/turbo")
+        write("#!/bin/sh", to: binary)
+        environment.executablePath = binary.path
+        let bin = scratch.url.appending(path: "bin", directoryHint: .isDirectory)
+        let other = bin.appending(path: "turbo")
+        write("#!/bin/sh\necho turborepo", to: other)
+        let captured = Captured()
+        #expect(run(["link", bin.path], environment, captured: captured) == ExitCode.usage.rawValue)
+        #expect(captured.err.contains(other.path))
+        #expect((try? String(contentsOf: other, encoding: .utf8))?.contains("turborepo") == true)
+    }
+
+    /// `turbo --version` says what it is: a script can tell it from another `turbo` (Turborepo's).
+    @Test func versionNamesTurboMLX() {
+        let captured = Captured()
+        #expect(run(["--version"], environment(Scratch()), captured: captured) == 0)
+        #expect(captured.out.contains("Turbo MLX"))
     }
 }

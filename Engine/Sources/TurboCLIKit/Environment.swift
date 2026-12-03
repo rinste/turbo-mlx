@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#endif
 
 /// Where the tool writes: stdout for results only (paths, or JSON), stderr for everything else.
 public struct Console: Sendable {
@@ -47,7 +50,10 @@ struct CLIEnvironment {
     var lockURL: URL
     var now: () -> Date = { Date() }
     var randomSeed: () -> Int = { Int.random(in: 0..<1_000_000_000) }
-    var appPreferences: () -> [String: Any]?
+    /// The hub the app uses, from its note (ModelsFolder.readAppHub).
+    var appHub: () -> String?
+    /// GB the app's engine holds now (`turbo` gets it from the process table).
+    var memoryHeldElsewhere: () -> Double = { 0 }
     var freeDiskBytes: (URL) -> Int64?
 
     init(variables: [String: String], home: URL, currentDirectory: URL, physicalMemory: UInt64, executablePath: String = "") {
@@ -57,19 +63,34 @@ struct CLIEnvironment {
         self.physicalMemory = physicalMemory
         self.executablePath = executablePath
         lockURL = home.appending(path: ".cache/huggingface/turbo-mlx.lock")
-        appPreferences = { ModelsFolder.readAppPreferences(home: home) }
+        appHub = { ModelsFolder.readAppHub(home: home) }
         freeDiskBytes = Bytes.free(at:)
     }
 
     static var current: CLIEnvironment {
         let info = ProcessInfo.processInfo
-        return CLIEnvironment(
+        var environment = CLIEnvironment(
             variables: info.environment,
             home: ModelFolder.realHome,
             currentDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true),
             physicalMemory: info.physicalMemory,
-            executablePath: CommandLine.arguments.first.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path } ?? ""
+            executablePath: Self.executable()
         )
+        environment.memoryHeldElsewhere = { EngineProcesses.footprintGigabytes(named: "turbo-engine") }
+        return environment
+    }
+
+    /// This binary's real path, links resolved: argv[0] is only "turbo" when a shell found it on the PATH.
+    static func executable() -> String {
+        #if canImport(Darwin)
+        var size: UInt32 = 0
+        _NSGetExecutablePath(nil, &size)
+        var buffer = [CChar](repeating: 0, count: Int(size))
+        guard _NSGetExecutablePath(&buffer, &size) == 0 else { return "" }
+        return URL(fileURLWithPath: String(cString: buffer)).resolvingSymlinksInPath().path
+        #else
+        return (try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/self/exe")) ?? ""
+        #endif
     }
 
     /// The Mac's memory in GB, as MemoryEstimate counts it.
@@ -77,6 +98,32 @@ struct CLIEnvironment {
 
     func modelsFolder(flag: String?) -> ModelsFolder {
         if flag == nil, let hubOverride { return ModelsFolder(hub: hubOverride, source: .flag) }
-        return ModelsFolder.resolve(flag: flag, variables: variables, home: home, appPreferences: appPreferences())
+        return ModelsFolder.resolve(flag: flag, variables: variables, home: home, appHub: appHub())
+    }
+}
+
+/// The memory the app's engine holds: its last model stays loaded between jobs (and it preloads the
+/// next while a prompt is typed), so that much is not free for this one's.
+enum EngineProcesses {
+    static func footprintGigabytes(named name: String) -> Double {
+        #if os(macOS)
+        let count = proc_listallpids(nil, 0)
+        guard count > 0 else { return 0 }
+        var pids = [pid_t](repeating: 0, count: Int(count) * 2)
+        let listed = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+        var bytes: UInt64 = 0
+        for pid in pids.prefix(Int(max(listed, 0))) where pid > 0 && pid != getpid() {
+            var buffer = [CChar](repeating: 0, count: 256)
+            guard proc_name(pid, &buffer, UInt32(buffer.count)) > 0, String(cString: buffer) == name else { continue }
+            var usage = rusage_info_v4()
+            let read = withUnsafeMutablePointer(to: &usage) { pointer in
+                pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+            }
+            if read == 0 { bytes += usage.ri_phys_footprint }
+        }
+        return Double(bytes) / Double(1 << 30)
+        #else
+        return 0
+        #endif
     }
 }

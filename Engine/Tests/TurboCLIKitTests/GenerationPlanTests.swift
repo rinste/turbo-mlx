@@ -149,6 +149,38 @@ import Testing
         #expect(plan.size == Upscale.outputSize(of: PixelSize(width: 1000, height: 800), factor: 3))
     }
 
+    /// The engine refuses a song without a description of the music (Music3Error.noCaption), as
+    /// the app does: lyrics or --instrumental do not replace it.
+    @Test func aSongNeedsAPromptEvenInstrumental() {
+        #expect(throws: CLIError.self) { try plan("mlx-community/MiniMax-Music3-4bit") { $0.prompt = nil; $0.instrumental = true } }
+    }
+
+    /// FLUX 3 reads up to ten references (Flux3References.maxReferences); FLUX.2 Klein and
+    /// Qwen-Image Edit several too; the rest one.
+    @Test func severalReferencesWhereTheEngineReadsThem() throws {
+        let three = ["/in/a.png", "/in/b.png", "/in/c.png"]
+        _ = try plan("black-forest-labs/flux-3-image-klein") { $0.images = three }
+        #expect(throws: CLIError.self) {
+            try self.plan("black-forest-labs/flux-3-image-klein") { $0.images = (0..<11).map { "/in/\($0).png" } }
+        }
+        #expect(throws: CLIError.self) { try self.plan("mlx-community/SenseNova-U1.5-8B-MoT-8step-4bit") { $0.images = three } }
+    }
+
+    /// Guidance goes from 1 to 7, as the app's slider (GenerationSettings.guidanceRange).
+    @Test func guidanceIsWithinTheAppsRange() throws {
+        _ = try plan("mflux-community/qwen-image-2512-mflux-q4") { $0.guidance = 7 }
+        #expect(throws: CLIError.self) { try self.plan("mflux-community/qwen-image-2512-mflux-q4") { $0.guidance = 25 } }
+        #expect(throws: CLIError.self) { try self.plan("mflux-community/qwen-image-2512-mflux-q4") { $0.guidance = 0.5 } }
+    }
+
+    /// Idol makes a multiple of 32 Gaussians (IdolError.validate).
+    @Test func gaussiansAreAMultipleOf32() {
+        #expect(throws: CLIError.self) {
+            try GenerationPlan(options: self.options("ddalcu/Idol-MLX-Serve-8bit", nil) { $0.images = ["/in/toy.png"]; $0.gaussians = 100_010 },
+                               model: catalogModel("ddalcu/Idol-MLX-Serve-8bit"), memory: 64, pictureSize: { _ in nil })
+        }
+    }
+
     @Test func aSongNeedsLyricsOrInstrumental() throws {
         #expect(throws: CLIError.self) { try plan("mlx-community/MiniMax-Music3-4bit") }
         let song = try plan("mlx-community/MiniMax-Music3-4bit") { $0.instrumental = true; $0.duration = 30 }
@@ -213,6 +245,17 @@ import Testing
         let blocker = plan.memoryBlocker(memory: 24, models: ModelCatalog.builtIn)
         #expect(blocker?.contains("--save-memory") == true)
         #expect(plan.memoryBlocker(memory: 128, models: ModelCatalog.builtIn) == nil)
+    }
+
+    /// What another engine already holds (the app's, with its last model resident) is not available.
+    @Test func memoryHeldByAnotherEngineCounts() throws {
+        let zImage = catalogModel("mflux-community/z-image-turbo-mflux-q4")
+        var options = GenerateOptions(model: zImage.id)
+        options.prompt = "x"
+        let plan = try GenerationPlan(options: options, model: zImage, memory: 24, pictureSize: { _ in nil })
+        #expect(plan.memoryBlocker(memory: 24, models: ModelCatalog.builtIn) == nil)
+        let blocker = plan.memoryBlocker(memory: 24, models: ModelCatalog.builtIn, heldElsewhere: 18)
+        #expect(blocker?.contains("Turbo MLX") == true)
     }
 
     @Test func aModelNoSizeFitsSaysSo() throws {

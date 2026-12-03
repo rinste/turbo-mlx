@@ -23,7 +23,9 @@ setenv("MLX_CONV_WINOGRAD_TILE_BATCH", "1", 0)
 /// TurboEngineCore behind the tool's one call: a `generate` line of the engine's protocol, its
 /// events passed on as they come. Ctrl-C cancels the generation (at the next step); a second one quits.
 final class InProcessEngine: GenerationBackend {
-    private let engine = Engine()
+    /// Made at the first generation: creating it starts MLX, which stops the process when its
+    /// Metal library is missing, before `turbo doctor` could say so.
+    private lazy var engine = Engine()
     private let lock = NSLock()
     private var running: String?
     private var interrupts = 0
@@ -64,6 +66,8 @@ final class InProcessEngine: GenerationBackend {
             onEvent("failed", ["message": "invalid request: it needs an id, a model and parameters"])
             return
         }
+        // Made here, on this thread, before a Ctrl-C can name the job to cancel.
+        let engine = self.engine
         lock.withLock { running = id }
         defer { lock.withLock { running = nil } }
         // The engine reports through its emitter; with a sink set, nothing reaches stdout.
@@ -97,7 +101,7 @@ final class InProcessEngine: GenerationBackend {
     /// mlx-swift's Metal library, where MLX looks for it: next to the binary (a build folder), or
     /// in the app's Contents/Resources (turbo in Contents/MacOS, linked from the PATH or not).
     static func metalLibrary() -> String? {
-        let binary = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()
+        let binary = URL(fileURLWithPath: TurboCLI.executablePath).deletingLastPathComponent()
         let candidates = [binary, binary.deletingLastPathComponent().appending(path: "Resources"), Bundle.main.resourceURL].compactMap(\.self)
         return candidates.map { $0.appending(path: "mlx-swift_Cmlx.bundle") }
             .first { FileManager.default.fileExists(atPath: $0.path) }?.path

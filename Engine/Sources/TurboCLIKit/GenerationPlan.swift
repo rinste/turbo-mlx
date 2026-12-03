@@ -37,6 +37,8 @@ struct GenerationPlan {
     static let defaultResolution = 1024
     static let defaultSongSeconds = 60.0
     static let defaultSoundSeconds = 10.0
+    /// The app's guidance slider (GenerationSettings.guidanceRange).
+    static let guidanceRange = 1.0...7.0
 
     /// `pictureSize` reads an input picture's size (an upscale's result depends on it).
     init(options: GenerateOptions, model: ModelDescriptor, memory: Double, pictureSize: (String) -> PixelSize?) throws {
@@ -47,8 +49,9 @@ struct GenerationPlan {
 
         // Inputs.
         let prompt = options.prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if family.takesPrompt, prompt.isEmpty, !family.isSong || options.lyrics == nil && !options.instrumental {
-            throw CLIError.usage("\(name) needs a prompt: turbo generate \(name) \"what to make\"")
+        if family.takesPrompt, prompt.isEmpty {
+            // A song's too: the description of the music, besides its lyrics.
+            throw CLIError.usage("\(name) needs a prompt: turbo generate \(name) \"\(family.isSong ? "the genre, the voice, the instruments" : "what to make")\"")
         }
         if !family.takesPrompt, !prompt.isEmpty {
             throw CLIError.usage("\(name) takes no prompt, only a picture (--image)")
@@ -59,8 +62,10 @@ struct GenerationPlan {
         if !family.takesReferenceImage, !options.images.isEmpty {
             throw CLIError.usage("\(name) takes no input picture")
         }
-        if options.images.count > 1, ![.flux2Klein, .qwenImageEdit].contains(family) {
-            throw CLIError.usage("\(name) takes one input picture; FLUX.2 Klein and Qwen-Image Edit take several")
+        if let limit = family.referenceLimit, options.images.count > limit {
+            throw CLIError.usage(limit == 1
+                ? "\(name) takes one input picture; FLUX.2 Klein, FLUX 3 Image Klein and Qwen-Image Edit take several"
+                : "\(name) takes at most \(limit) input pictures")
         }
         if options.lastImage != nil, !family.takesLastFrame {
             throw CLIError.usage("--last-image is for clips (LTX)")
@@ -80,6 +85,9 @@ struct GenerationPlan {
         if options.gaussians != nil || options.objectMode != nil, family != .idol {
             throw CLIError.usage("--gaussians and --object-mode are for 3D objects (Idol)")
         }
+        if let gaussians = options.gaussians, gaussians % 32 != 0 {
+            throw CLIError.usage("--gaussians is a multiple of 32 (e.g. 262144), not \(gaussians)")
+        }
         if options.upscale != nil || options.softness != nil, !family.isUpscaler {
             throw CLIError.usage("--scale and --softness are the upscaler's: turbo upscale")
         }
@@ -98,6 +106,9 @@ struct GenerationPlan {
         steps = options.steps ?? model.defaultSteps(quality: quality)
         if let guidance = options.guidance, guidance != 1, !model.supportsGuidance(quality: quality) {
             throw CLIError.usage("\(name) has no guidance\(family.isLTX ? " outside --quality" : "") (it is distilled): leave --guidance out")
+        }
+        if let guidance = options.guidance, model.supportsGuidance(quality: quality), !Self.guidanceRange.contains(guidance) {
+            throw CLIError.usage("--guidance is \(format(Self.guidanceRange.lowerBound))…\(format(Self.guidanceRange.upperBound)), not \(format(guidance))")
         }
         guidance = family.isUpscaler ? 1 : options.guidance ?? model.defaultGuidance(quality: quality)
         let negative = options.negativePrompt?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -247,11 +258,16 @@ struct GenerationPlan {
 
     /// Why this Mac cannot hold the request, with the change that would make it fit, as the app's
     /// refusal (AppModel.memoryBlocker); nil when it fits or the model is not measured.
-    func memoryBlocker(memory: Double, models: [ModelDescriptor], loraGigabytes: Double = 0) -> String? {
+    /// `heldElsewhere` is what the app's engine holds now (its last model stays loaded between jobs).
+    func memoryBlocker(memory: Double, models: [ModelDescriptor], loraGigabytes: Double = 0, heldElsewhere: Double = 0) -> String? {
         guard let peak = MemoryEstimate.peak(model: model, size: size, frames: frames, lowMemory: lowMemory, memory: memory)
         else { return nil }
         let available = MemoryEstimate.available(memory: memory)
         let needed = peak + loraGigabytes
+        if needed <= available, needed > available - heldElsewhere {
+            return "\(model.shortID) would need about \(Int(needed.rounded(.up))) GB at its peak, and the Turbo MLX app's engine holds "
+                + "\(Int(heldElsewhere.rounded())) GB with its last model: quit the app (or wait for it to finish) and run this again"
+        }
         guard needed > available else { return nil }
         let fitsAtAll = { (candidate: ModelDescriptor) in
             MemoryEstimate.smallestPeak(model: candidate, memory: memory).map { $0 <= available } ?? false

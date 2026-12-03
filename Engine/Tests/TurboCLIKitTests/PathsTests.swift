@@ -54,40 +54,43 @@ import Testing
     let home = URL(fileURLWithPath: "/Users/me", isDirectory: true)
 
     @Test func byDefaultTheAppsDefaultTheHuggingFaceCache() {
-        let folder = ModelsFolder.resolve(flag: nil, variables: [:], home: home, appPreferences: nil)
+        let folder = ModelsFolder.resolve(flag: nil, variables: [:], home: home, appHub: nil)
         #expect(folder.hub.path == "/Users/me/.cache/huggingface/hub")
         #expect(folder.source == .appDefault)
     }
 
     @Test func theFolderChosenInTheAppsSettings() {
-        let home = FileManager.default.temporaryDirectory
-        let preferences: [String: Any] = ["modelFolderPath": home.path, "modelFolderIsHub": true]
-        let folder = ModelsFolder.resolve(flag: nil, variables: [:], home: home, appPreferences: preferences)
-        #expect(folder.hub.standardizedFileURL.path == home.standardizedFileURL.path)
-        #expect(folder.source == .appSettings)
-        let notHub = ModelsFolder.resolve(flag: nil, variables: [:], home: home, appPreferences: ["modelFolderPath": home.path])
-        #expect(notHub.hub.lastPathComponent == "hub")
+        let folder = FileManager.default.temporaryDirectory
+        let resolved = ModelsFolder.resolve(flag: nil, variables: [:], home: home, appHub: folder.path)
+        #expect(resolved.hub.standardizedFileURL.path == folder.standardizedFileURL.path)
+        #expect(resolved.source == .appSettings)
     }
 
     @Test func aChosenFolderThatIsGoneFallsBackToTheDefault() {
-        let preferences: [String: Any] = ["modelFolderPath": "/Volumes/Unplugged/models", "modelFolderIsHub": true]
-        #expect(ModelsFolder.resolve(flag: nil, variables: [:], home: home, appPreferences: preferences).source == .appDefault)
+        #expect(ModelsFolder.resolve(flag: nil, variables: [:], home: home, appHub: "/Volumes/Unplugged/models/hub").source == .appDefault)
+    }
+
+    /// The app writes the hub it uses where the tool can read it without a privacy prompt
+    /// (~/.cache/huggingface, not its sandbox container), and the tool reads it back.
+    @Test func theAppsHubIsReadFromItsNote() {
+        let scratch = Scratch()
+        let home = scratch.url
+        #expect(ModelsFolder.readAppHub(home: home) == nil)
+        write("{\"hub\": \"/Volumes/Fast/hub\"}", to: ModelsFolder.appNoteURL(home: home))
+        #expect(ModelsFolder.readAppHub(home: home) == "/Volumes/Fast/hub")
+        #expect(ModelsFolder.appNoteURL(home: home).path.hasSuffix(".cache/huggingface/turbo-mlx.json"))
     }
 
     @Test func theFlagThenTheVariableWin() {
-        let preferences: [String: Any] = ["modelFolderPath": "/tmp", "modelFolderIsHub": true]
-        let variable = ModelsFolder.resolve(flag: nil, variables: ["TURBO_MLX_MODELS_DIR": "/srv/models"], home: home, appPreferences: preferences)
+        let preferences = "/tmp"
+        let variable = ModelsFolder.resolve(flag: nil, variables: ["TURBO_MLX_MODELS_DIR": "/srv/models"], home: home, appHub: preferences)
         #expect(variable.hub.path == "/srv/models/hub")
         #expect(variable.source == .environment)
-        let flag = ModelsFolder.resolve(flag: "/fast/hub", variables: ["TURBO_MLX_MODELS_DIR": "/srv/models"], home: home, appPreferences: preferences)
+        let flag = ModelsFolder.resolve(flag: "/fast/hub", variables: ["TURBO_MLX_MODELS_DIR": "/srv/models"], home: home, appHub: preferences)
         #expect(flag.source == .flag)
         #expect(flag.hub.path == "/fast/hub")
     }
 
-    @Test func theAppsPreferencesLiveInItsContainer() {
-        #expect(ModelsFolder.appPreferencesURL(home: home).path
-            == "/Users/me/Library/Containers/io.github.rinste.TurboMLX/Data/Library/Preferences/io.github.rinste.TurboMLX.plist")
-    }
 }
 
 @Suite struct GenerationLockTests {

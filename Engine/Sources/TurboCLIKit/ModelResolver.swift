@@ -5,6 +5,18 @@ extension ModelCatalog {
     static let upscalerID = "numz/SeedVR2_comfyUI"
 }
 
+extension ModelFamily {
+    /// The input pictures the engine reads: FLUX 3 up to ten (Flux3References.maxReferences),
+    /// FLUX.2 Klein and Qwen-Image Edit any number (nil), the others one.
+    var referenceLimit: Int? {
+        switch self {
+        case .flux3Klein: 10
+        case .flux2Klein, .qwenImageEdit: nil
+        default: 1
+        }
+    }
+}
+
 extension ModelDescriptor {
     /// The repository's name without its owner (`z-image-turbo-mflux-q4`): enough on the command line.
     var shortID: String {

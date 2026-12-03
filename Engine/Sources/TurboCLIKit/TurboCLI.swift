@@ -7,7 +7,11 @@ import ImageIO
 /// else does; progress, the seed and every message go to stderr; the exit code says how it ended
 /// (ExitCode).
 public enum TurboCLI {
-    public static let version = "1.0"
+    /// The app's version (MARKETING_VERSION): the tool ships inside it.
+    public static let version = "1.11"
+
+    /// This binary's real path, links resolved.
+    public static var executablePath: String { CLIEnvironment.executable() }
 
     /// The tool as the `turbo` executable runs it: this Mac, the app's downloader, the real engine.
     public static func main(_ arguments: [String], backend: @escaping () -> GenerationBackend) -> Int32 {
@@ -18,13 +22,22 @@ public enum TurboCLI {
                     backend: () -> GenerationBackend, fetcher: ModelFetching) -> Int32 {
         do {
             let parsed = try Arguments.parse(arguments)
-            let folder = environment.modelsFolder(flag: parsed.modelsDirectory)
-            let session = Session(environment: environment, console: console, folder: folder, fetcher: fetcher)
             switch parsed.command {
             case .help(let topic):
                 console.line(Arguments.help(topic))
+                return ExitCode.ok.rawValue
             case .version:
-                console.line("turbo \(version)")
+                // "Turbo MLX" tells it from other tools called turbo (Turborepo's).
+                console.line("turbo \(version) (Turbo MLX)")
+                return ExitCode.ok.rawValue
+            default:
+                break
+            }
+            let folder = environment.modelsFolder(flag: parsed.modelsDirectory)
+            let session = Session(environment: environment, console: console, folder: folder, fetcher: fetcher)
+            switch parsed.command {
+            case .help, .version:
+                break
             case .models(let installedOnly, let json):
                 try session.models(installedOnly: installedOnly, json: json)
             case .download(let query, let quality, let json):
@@ -106,7 +119,8 @@ struct Session {
                 "prompt": family.takesPrompt,
                 "negative_prompt": model.supportsNegativePrompt,
                 "image": family.requiresReferenceImage ? "required" : family.takesReferenceImage ? "optional" : "none",
-                "multiple_images": [.flux2Klein, .qwenImageEdit].contains(family),
+                // nil (null): as many as given.
+                "max_images": !family.takesReferenceImage ? 0 : family.referenceLimit.map { $0 as Any } ?? NSNull(),
                 "last_image": family.takesLastFrame,
                 "lora": family.takesLoRAs,
                 "lyrics": family.isSong,
@@ -120,6 +134,7 @@ struct Session {
                 "step_range": [model.stepRange.lowerBound, model.stepRange.upperBound],
                 "guidance": model.defaultGuidance,
                 "guidance_adjustable": model.supportsGuidance,
+                "guidance_range": model.supportsGuidance ? [GenerationPlan.guidanceRange.lowerBound, GenerationPlan.guidanceRange.upperBound] : [1, 1],
             ] as [String: Any],
         ]
         if let location { row["path"] = location.path }
@@ -148,6 +163,8 @@ struct Session {
     /// The model's folder, downloading it first when it is not complete.
     @discardableResult
     func ensureInstalled(_ model: ModelDescriptor, quality: Bool = false) throws -> URL {
+        // Quality mode's file goes with the model: the model (and its companion) first.
+        if quality, locator.installedLocation(of: model) == nil { try ensureInstalled(model) }
         if !quality, let location = locator.installedLocation(of: model) { return location }
         if quality, let location = locator.installedLocation(of: model),
            ModelLocator.hasFiles(model.family.qualityFiles, in: location) { return location }
@@ -197,6 +214,15 @@ struct Session {
         }
         let plan = try GenerationPlan(options: options, model: model, memory: environment.memory, pictureSize: Self.pictureSize)
 
+        // Before anything is downloaded: a request this Mac cannot hold must not fetch gigabytes first.
+        let loraGigabytes = options.lora.flatMap { lora in
+            (try? FileManager.default.attributesOfItem(atPath: lora.path)[.size] as? Int64).map { Double($0) / Double(1 << 30) }
+        } ?? 0
+        if let blocker = plan.memoryBlocker(memory: environment.memory, models: catalog, loraGigabytes: loraGigabytes,
+                                            heldElsewhere: environment.memoryHeldElsewhere()) {
+            throw CLIError(.notEnoughMemory, blocker)
+        }
+
         // The model, downloaded only when asked: models are gigabytes.
         var location = locator.installedLocation(of: model)
         if location == nil {
@@ -213,13 +239,6 @@ struct Session {
             location = try ensureInstalled(model, quality: true)
         }
         guard let modelPath = location else { throw CLIError(.modelUnavailable, "\(model.id) is not downloaded") }
-
-        let loraGigabytes = options.lora.flatMap { lora in
-            (try? FileManager.default.attributesOfItem(atPath: lora.path)[.size] as? Int64).map { Double($0) / Double(1 << 30) }
-        } ?? 0
-        if let blocker = plan.memoryBlocker(memory: environment.memory, models: catalog, loraGigabytes: loraGigabytes) {
-            throw CLIError(.notEnoughMemory, blocker)
-        }
 
         let seeds = Seeds.make(seed: options.seed, count: options.count, random: environment.randomSeed)
         let outputs = try OutputPaths.urls(output: options.output, directory: options.outDirectory,
@@ -377,8 +396,14 @@ struct Session {
         }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let link = folder.appending(path: "turbo")
-        if (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) != nil || FileManager.default.fileExists(atPath: link.path) {
+        if let existing = try? FileManager.default.destinationOfSymbolicLink(atPath: link.path) {
+            // Only a link to a Turbo MLX turbo is replaced (an earlier `turbo link`, an older app).
+            guard existing == target || existing.hasSuffix(".app/Contents/MacOS/turbo") else {
+                throw CLIError.usage("\(link.path) links to \(existing), another turbo: remove it first, or link into another folder")
+            }
             try FileManager.default.removeItem(at: link)
+        } else if FileManager.default.fileExists(atPath: link.path) {
+            throw CLIError.usage("\(link.path) is another program (Turborepo's turbo?): remove it first, or link into another folder")
         }
         try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: target)
         console.line(link.path)

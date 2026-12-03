@@ -4,7 +4,7 @@
 
 The tool ships inside the app, at `/Applications/Turbo MLX.app/Contents/MacOS/turbo` (or under
 `~/Applications`). `turbo link` puts a link in `~/.local/bin`; `turbo link /usr/local/bin` puts it
-there instead. The link follows the app's updates. The tool comes with the GitHub release of
+there instead. It never replaces another program called `turbo` (Turborepo's): it says so and stops. The link follows the app's updates. The tool comes with the GitHub release of
 Turbo MLX; the sealed build (sandboxed throughout, for the App Store) cannot carry it.
 
 ## Exit 3: not downloaded
@@ -23,7 +23,8 @@ folder `turbo` reads and where it came from (`models_dir_source`: the app's sett
 The message names the change that makes the request fit, in this order of preference:
 `--save-memory`, a smaller `--size`/`--resolution` (or a shorter `--duration` for clips), a
 smaller `--scale` for upscales, or another model. `turbo doctor --json` lists the models that fit
-this Mac at all (`fits`). Closing other memory-hungry apps helps too.
+this Mac at all (`fits`). The Turbo MLX app's engine keeps its last model in memory between
+generations: when that is what is in the way, the message says to quit the app.
 
 ## Exit 5: gated model or token
 

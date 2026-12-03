@@ -60,21 +60,22 @@ struct ModelsFolder: Equatable {
     static let bundleIdentifier = "io.github.rinste.TurboMLX"
 
     /// `--models-dir`, then TURBO_MLX_MODELS_DIR (a Hugging Face home with `hub/` in it, or a hub
-    /// itself), then the folder picked in the app's Settings → Models, then the app's default,
-    /// `~/.cache/huggingface/hub`. Like the app, HF_HOME is not read: the point is the app's folder.
-    static func resolve(flag: String?, variables: [String: String], home: URL, appPreferences: [String: Any]?) -> ModelsFolder {
+    /// itself), then the folder the app uses (`appHub`, from the note it keeps: `readAppHub`), then
+    /// the app's default, `~/.cache/huggingface/hub`. Like the app, HF_HOME is not read: the point is
+    /// the app's folder.
+    static func resolve(flag: String?, variables: [String: String], home: URL, appHub: String?) -> ModelsFolder {
         if let flag, !flag.isEmpty {
             return ModelsFolder(hub: hub(in: URL(fileURLWithPath: (flag as NSString).expandingTildeInPath)), source: .flag)
         }
         if let variable = variables["TURBO_MLX_MODELS_DIR"], !variable.isEmpty {
             return ModelsFolder(hub: hub(in: URL(fileURLWithPath: (variable as NSString).expandingTildeInPath)), source: .environment)
         }
-        if let path = appPreferences?["modelFolderPath"] as? String, FileManager.default.fileExists(atPath: path) {
-            let folder = URL(fileURLWithPath: path, isDirectory: true)
-            let isHub = appPreferences?["modelFolderIsHub"] as? Bool ?? false
-            return ModelsFolder(hub: isHub ? folder : folder.appending(path: "hub", directoryHint: .isDirectory), source: .appSettings)
+        let fallback = home.appending(path: ".cache/huggingface/hub", directoryHint: .isDirectory)
+        if let appHub, FileManager.default.fileExists(atPath: appHub),
+           URL(fileURLWithPath: appHub).standardizedFileURL.path != fallback.standardizedFileURL.path {
+            return ModelsFolder(hub: URL(fileURLWithPath: appHub, isDirectory: true), source: .appSettings)
         }
-        return ModelsFolder(hub: home.appending(path: ".cache/huggingface/hub", directoryHint: .isDirectory), source: .appDefault)
+        return ModelsFolder(hub: fallback, source: .appDefault)
     }
 
     /// A folder given by hand: a hub itself (named `hub`, or holding `models--…` folders), or a
@@ -85,13 +86,15 @@ struct ModelsFolder: Equatable {
         return folder.appending(path: "hub", directoryHint: .isDirectory)
     }
 
-    /// The sandboxed app keeps its preferences in its container.
-    static func appPreferencesURL(home: URL) -> URL {
-        home.appending(path: "Library/Containers/\(bundleIdentifier)/Data/Library/Preferences/\(bundleIdentifier).plist")
+    /// The note the app keeps of the hub it uses (ModelFolder.publish), outside its sandbox
+    /// container: reading a container would ask the user for access to another app's data.
+    static func appNoteURL(home: URL) -> URL {
+        home.appending(path: ".cache/huggingface/turbo-mlx.json")
     }
 
-    static func readAppPreferences(home: URL) -> [String: Any]? {
-        guard let data = try? Data(contentsOf: appPreferencesURL(home: home)) else { return nil }
-        return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
+    static func readAppHub(home: URL) -> String? {
+        guard let data = try? Data(contentsOf: appNoteURL(home: home)),
+              let note = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        return note["hub"] as? String
     }
 }

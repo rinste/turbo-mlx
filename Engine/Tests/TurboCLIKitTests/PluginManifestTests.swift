@@ -27,8 +27,21 @@ import Testing
 
     static let marketplaces = [".claude-plugin/marketplace.json", ".github/plugin/marketplace.json", ".cursor-plugin/marketplace.json"]
 
+    /// The app's version (MARKETING_VERSION), which every release raises: the tool ships in the
+    /// app, and an agent host keeps its users on a plugin's version until that version changes.
+    static func appVersion() throws -> String {
+        let project = try String(contentsOf: root.appending(path: "TurboMLX.xcodeproj/project.pbxproj"), encoding: .utf8)
+        let match = try #require(project.firstMatch(of: /MARKETING_VERSION = ([0-9.]+);/))
+        return String(match.1)
+    }
+
+    @Test func turboIsAtTheAppsVersion() throws {
+        #expect(TurboCLI.version == (try Self.appVersion()))
+    }
+
     @Test func everyManifestNamesTheSamePluginAtTurbosVersion() throws {
-        let version = "\(TurboCLI.version).0"
+        let app = try Self.appVersion()
+        let version = app.split(separator: ".").count == 2 ? app + ".0" : app
         let description = try Self.json("plugin.json", in: Self.plugin)["description"] as? String
         #expect(description?.isEmpty == false)
         for (path, allowed) in Self.manifests {

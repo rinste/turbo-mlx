@@ -133,7 +133,7 @@ func environment(_ scratch: Scratch, memory: Double = 64, variables: [String: St
     environment.lockURL = scratch.url.appending(path: "turbo-mlx.lock")
     environment.now = { Date(timeIntervalSince1970: 1_780_000_000) }
     environment.randomSeed = { 1234 }
-    environment.appPreferences = { nil }
+    environment.appHub = { nil }
     environment.freeDiskBytes = { _ in 1 << 40 }
     try? FileManager.default.createDirectory(at: environment.currentDirectory, withIntermediateDirectories: true)
     return environment

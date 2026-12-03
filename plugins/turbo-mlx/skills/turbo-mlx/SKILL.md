@@ -25,10 +25,11 @@ The contract that matters for an agent:
 ## 1. Find the tool
 
 ```bash
-command -v turbo || ls "/Applications/Turbo MLX.app/Contents/MacOS/turbo"
+turbo --version 2>/dev/null | grep "Turbo MLX" || ls "/Applications/Turbo MLX.app/Contents/MacOS/turbo"
 ```
 
-If `turbo` is not on the PATH but the app is installed, either call it by its full path
+Check that it says *Turbo MLX*: Turborepo's CLI is called `turbo` too. If `turbo` is not on the
+PATH (or is another program) but the app is installed, either call it by its full path
 (`"/Applications/Turbo MLX.app/Contents/MacOS/turbo"`, quoted because of the space) or, with the
 user's agreement, link it once:
 
@@ -51,8 +52,9 @@ turbo models --installed --json
 already downloaded (`installed`) and those that fit this Mac (`fits`), and whether a generation is
 running (`busy`). `turbo models --json` lists the whole catalog; each entry has `id`, `media`
 (image, video, song, sound, model3d), `ram_gb`, `size_bytes`, `installed`, `fits`, its `inputs`
-(prompt, image required/optional, last image, LoRA, lyrics…) and its `defaults` (steps, step
-range, guidance). Read it instead of guessing what a model accepts.
+(prompt, image required/optional, how many pictures `max_images`, last image, LoRA, lyrics…) and
+its `defaults` (steps, step range, guidance, guidance range). Read it instead of guessing what a
+model accepts.
 
 Model ids: the full Hugging Face id or the part after the slash (`z-image-turbo-mflux-q4`) both
 work, in any case; any fragment that names a single model works too (`seedvr2`).
@@ -118,9 +120,9 @@ turbo generate flux2-klein-4b-mflux-q4 "put the cat from the second picture on t
 turbo generate z-image-turbo-mflux-q4 "portrait of an astronaut" --lora ~/loras/style.safetensors --lora-scale 0.8
 ```
 
-Defaults come from the model (steps, guidance; 1024² for images). `--steps` and `--guidance`
-outside what the model takes are refused with its range (exit 2): read `defaults` in
-`turbo models --json`. Below 64 GB, *Save memory* is on by default (`--no-save-memory` to turn it
+Defaults come from the model (steps, guidance; 1024² for images, 640² for clips). `--steps`
+outside the model's range, and `--guidance` outside 1–7 or on a distilled model that has none,
+are refused with the reason (exit 2): read `defaults` in `turbo models --json`. Below 64 GB, *Save memory* is on by default (`--no-save-memory` to turn it
 off where the memory allows).
 
 ### Video, songs, sound effects, 3D, upscales
@@ -170,7 +172,7 @@ SIGINT) stops the generation at the next step and exits 130.
 |---|---|---|
 | 2 | A flag or value the model does not take | Read the message (it names the valid range or option); check `turbo help generate` |
 | 3 | Model unknown or not downloaded | `turbo models` for ids; ask the user, then `turbo download <id>` |
-| 4 | Not enough memory | The message names the fix (`--save-memory`, a smaller size, another model) |
+| 4 | Not enough memory | The message names the fix (`--save-memory`, a smaller size, another model, or quitting the Turbo MLX app, whose engine keeps its last model loaded) |
 | 5 | Gated model or token needed | Ask the user to accept the terms on huggingface.co and sign in (`hf auth login`) |
 | 6 | Busy | Wait for the other generation, or rerun with `--wait` |
 | 1 | The generation or download failed | Report the message; a download resumes when run again |
