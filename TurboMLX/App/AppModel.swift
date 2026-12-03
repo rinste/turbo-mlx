@@ -137,7 +137,13 @@ final class AppModel {
     @ObservationIgnored private var preloadScheduled = false
 
     private(set) var queue: [GenerationJob] = []
-    private(set) var activeJob: GenerationJob?
+    private(set) var activeJob: GenerationJob? {
+        didSet { if activeJob == nil { generationLock.release() } }
+    }
+    /// Held while a job runs, so that the `turbo` command-line tool never generates at the same
+    /// time (and waits, or says so); the app waits for the tool's generation the same way.
+    private let generationLock = GenerationLock()
+    @ObservationIgnored private var waitingForTool = false
     var viewer = ViewerSelection.live
     var alert: AppAlert?
     /// Model to generate with as soon as its download completes ("Download and Generate").
@@ -670,8 +676,21 @@ final class AppModel {
             backend.ensureWorker()
             return
         }
+        // The command-line tool is generating: two models at once would share the memory. The
+        // queue starts when it is done.
+        guard generationLock.acquire() != .busy else {
+            guard !waitingForTool else { return }
+            waitingForTool = true
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                self?.waitingForTool = false
+                self?.pump()
+            }
+            return
+        }
         queue.removeFirst()
         guard let location = installed[job.model.id] else {
+            generationLock.release()
             alert = AppAlert(title: "Model not found", message: "\(job.model.name) is no longer on disk.")
             pump()
             return

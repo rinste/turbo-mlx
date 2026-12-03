@@ -66,6 +66,7 @@ nonisolated enum ModelFolder {
         UserDefaults.standard.set(bookmark, forKey: bookmarkKey)
         UserDefaults.standard.set(isHub, forKey: isHubKey)
         UserDefaults.standard.set(url.path(percentEncoded: false), forKey: pathKey)
+        publish()
     }
 
     /// Back to the default folder.
@@ -74,6 +75,7 @@ nonisolated enum ModelFolder {
         chosen.withLock { $0 = nil }
         for key in [bookmarkKey, isHubKey, pathKey] { UserDefaults.standard.removeObject(forKey: key) }
         prepareDefault()
+        publish()
     }
 
     /// Opens the chosen folder for the life of the app, renewing a stale bookmark; otherwise the
@@ -87,10 +89,26 @@ nonisolated enum ModelFolder {
                     UserDefaults.standard.set(renewed, forKey: bookmarkKey)
                 }
                 chosen.withLock { $0 = Chosen(url: url, isHub: UserDefaults.standard.bool(forKey: isHubKey)) }
+                publish()
                 return
             }
         }
+        // No folder chosen, or the chosen one is away (a disk not connected): the default is used
+        // until the next launch, and the note says so, so that the tool agrees with the app.
         prepareDefault()
+        publish()
+    }
+
+    /// Writes the hub in use to `~/.cache/huggingface/turbo-mlx.json`, where the `turbo`
+    /// command-line tool reads it: the app's preferences are in its container, which another
+    /// program can only read after asking the user. The sealed build cannot write there, and its
+    /// models are in its container anyway.
+    static func publish() {
+        let note = realHome.appending(path: ".cache/huggingface/turbo-mlx.json")
+        guard let data = try? JSONSerialization.data(withJSONObject: ["hub": hubCache.path(percentEncoded: false)],
+                                                     options: [.sortedKeys, .withoutEscapingSlashes]) else { return }
+        try? FileManager.default.createDirectory(at: note.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: note, options: .atomic)
     }
 
     /// The sealed build's folder in the container, made when missing and kept out of Time

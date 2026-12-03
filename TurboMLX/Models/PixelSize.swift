@@ -1,0 +1,68 @@
+import Foundation
+
+nonisolated struct PixelSize: Hashable, Codable, Sendable {
+    var width: Int
+    var height: Int
+
+    var megapixels: Double { Double(width * height) / 1_000_000 }
+
+    /// Ming-Image (like most DiTs) needs both sides to be multiples of 16; LTX-2's two stages, 64.
+    static func snapped(_ value: Double, multiple: Int = 16) -> Int {
+        max(256, min(4096, Int((value / Double(multiple)).rounded()) * multiple))
+    }
+}
+
+nonisolated enum AspectRatio: String, CaseIterable, Codable, Identifiable, Sendable {
+    case square = "1:1"
+    case portrait4x5 = "4:5"
+    case portrait3x4 = "3:4"
+    case portrait2x3 = "2:3"
+    case portrait9x16 = "9:16"
+    case landscape4x3 = "4:3"
+    case landscape3x2 = "3:2"
+    case landscape16x9 = "16:9"
+
+    var id: String { rawValue }
+
+    var ratio: Double {
+        let parts = rawValue.split(separator: ":").compactMap { Double($0) }
+        return parts[0] / parts[1]
+    }
+
+    var usage: String {
+        switch self {
+        case .square: "Square"
+        case .portrait4x5: "Social, portrait"
+        case .portrait3x4: "Portrait"
+        case .portrait2x3: "Poster"
+        case .portrait9x16: "Stories, phone"
+        case .landscape4x3: "Landscape"
+        case .landscape3x2: "Card, photo"
+        case .landscape16x9: "Banner, screen"
+        }
+    }
+
+    /// Keeps roughly `base`² pixels, the way the model's aspect-ratio buckets were built.
+    func size(base: Int, multiple: Int = 16) -> PixelSize {
+        let area = Double(base * base)
+        return PixelSize(
+            width: PixelSize.snapped((area * ratio).squareRoot(), multiple: multiple),
+            height: PixelSize.snapped((area / ratio).squareRoot(), multiple: multiple)
+        )
+    }
+}
+
+/// The size an upscale comes out at, as the engine computes it (mflux's `ScaleFactor` and
+/// `SeedVR2Util.preprocess_image`): the shorter side times the factor, cut down to a multiple of
+/// 16, the other side in proportion, both even.
+nonisolated enum Upscale {
+    /// The largest result: 4096 × 4096 takes about 2 minutes on an M1 Max and peaks at 18 GB.
+    static let maxMegapixels = 16.8
+
+    static func outputSize(of picture: PixelSize, factor: Double) -> PixelSize {
+        let shorter = Double(min(picture.width, picture.height))
+        let product = factor * shorter
+        let scale = (product - product.truncatingRemainder(dividingBy: 16)).rounded(.towardZero) / shorter
+        return PixelSize(width: Int(Double(picture.width) * scale) / 2 * 2, height: Int(Double(picture.height) * scale) / 2 * 2)
+    }
+}
