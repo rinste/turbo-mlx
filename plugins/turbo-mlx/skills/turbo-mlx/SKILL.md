@@ -122,7 +122,8 @@ turbo generate z-image-turbo-mflux-q4 "portrait of an astronaut" --lora ~/loras/
 
 Defaults come from the model (steps, guidance; 1024² for images, 640² for clips). `--steps`
 outside the model's range, and `--guidance` outside 1–7 or on a distilled model that has none,
-are refused with the reason (exit 2): read `defaults` in `turbo models --json`. Below 64 GB, *Save memory* is on by default (`--no-save-memory` to turn it
+are refused with the reason (exit 2): read `defaults` in `turbo models --json` (LTX's `--quality`
+mode has its own, under `defaults.quality`). Below 64 GB, *Save memory* is on by default (`--no-save-memory` to turn it
 off where the memory allows).
 
 ### Video, songs, sound effects, 3D, upscales

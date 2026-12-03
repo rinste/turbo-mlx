@@ -92,6 +92,10 @@ nonisolated enum ModelFolder {
                 publish()
                 return
             }
+            // The chosen folder is away (a disk not connected): the note keeps naming it, so the
+            // tool does not download into the default meanwhile.
+            prepareDefault()
+            return
         }
         prepareDefault()
         publish()

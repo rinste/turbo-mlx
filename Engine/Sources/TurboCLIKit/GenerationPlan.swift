@@ -258,36 +258,39 @@ struct GenerationPlan {
 
     /// Why this Mac cannot hold the request, with the change that would make it fit, as the app's
     /// refusal (AppModel.memoryBlocker); nil when it fits or the model is not measured.
-    /// `heldElsewhere` is what the app's engine holds now (its last model stays loaded between jobs).
+    /// `heldElsewhere` is what the app's engine holds now: its last model stays loaded between
+    /// jobs. Less than a gigabyte is its own setup (Metal, MLX), not a model, and is not counted.
     func memoryBlocker(memory: Double, models: [ModelDescriptor], loraGigabytes: Double = 0, heldElsewhere: Double = 0) -> String? {
         guard let peak = MemoryEstimate.peak(model: model, size: size, frames: frames, lowMemory: lowMemory, memory: memory)
         else { return nil }
-        let available = MemoryEstimate.available(memory: memory)
+        let held = heldElsewhere >= Self.idleEngine ? heldElsewhere : 0
+        let available = MemoryEstimate.available(memory: memory) - held
         let needed = peak + loraGigabytes
-        if needed <= available, needed > available - heldElsewhere {
-            return "\(model.shortID) would need about \(Int(needed.rounded(.up))) GB at its peak, and the Turbo MLX app's engine holds "
-                + "\(Int(heldElsewhere.rounded())) GB with its last model: quit the app (or wait for it to finish) and run this again"
-        }
         guard needed > available else { return nil }
         let fitsAtAll = { (candidate: ModelDescriptor) in
             MemoryEstimate.smallestPeak(model: candidate, memory: memory).map { $0 <= available } ?? false
         }
+        let app = held > 0 ? ", with the Turbo MLX app's engine holding \(Int(held.rounded(.up))) GB for its last model" : ""
+        let quitApp = held > 0 && needed <= available + held ? "quit the Turbo MLX app (its engine keeps its last model loaded)" : nil
         let remedy: String
-        if MemoryEstimate.smallestPeak(model: model, memory: memory) != nil, !fitsAtAll(model) {
-            let others = models.filter { $0.family.media == model.family.media && fitsAtAll($0) }.map(\.shortID)
-            remedy = others.isEmpty ? "this model needs a Mac with more memory"
-                : "choose another model (\(others.joined(separator: ", ")))"
-        } else if !lowMemory,
-                  let saving = MemoryEstimate.peak(model: model, size: size, frames: frames, lowMemory: true, memory: memory),
-                  saving + loraGigabytes <= available {
+        if !lowMemory,
+           let saving = MemoryEstimate.peak(model: model, size: size, frames: frames, lowMemory: true, memory: memory),
+           saving + loraGigabytes <= available {
             remedy = "add --save-memory"
+        } else if MemoryEstimate.smallestPeak(model: model, memory: memory) != nil, !fitsAtAll(model) {
+            let others = models.filter { $0.family.media == model.family.media && fitsAtAll($0) }.map(\.shortID)
+            remedy = quitApp ?? (others.isEmpty ? "this model needs a Mac with more memory"
+                : "choose another model (\(others.joined(separator: ", ")))")
         } else if model.family.isUpscaler {
-            remedy = "choose a smaller --scale"
+            remedy = "choose a smaller --scale" + (quitApp.map { ", or \($0)" } ?? "")
         } else if model.family.media == .video {
-            remedy = "choose a smaller size or a shorter --duration"
+            remedy = "choose a smaller size or a shorter --duration" + (quitApp.map { ", or \($0)" } ?? "")
         } else {
-            remedy = "choose a smaller --size or --resolution"
+            remedy = "choose a smaller --size or --resolution" + (quitApp.map { ", or \($0)" } ?? "")
         }
-        return "\(model.shortID) would need about \(Int(needed.rounded(.up))) GB at its peak; this Mac has \(Int(memory.rounded())) GB: \(remedy)"
+        return "\(model.shortID) would need about \(Int(needed.rounded(.up))) GB at its peak; this Mac has \(Int(memory.rounded())) GB\(app): \(remedy)"
     }
+
+    /// An engine with no model loaded: Metal's and MLX's own setup.
+    static let idleEngine = 1.0
 }

@@ -149,6 +149,20 @@ import Testing
     }
 
     /// The app's engine keeps its last model in memory between jobs: that memory is not this one's.
+    /// While the app generates, --wait queues behind it: the memory its engine holds then is the
+    /// generation's, judged once the lock is ours, not a reason to give up first.
+    @Test func busyComesBeforeTheMemoryTheAppHolds() {
+        let scratch = Scratch()
+        install(zImage, in: scratch.hub)
+        var environment = environment(scratch, memory: 24)
+        environment.memoryHeldElsewhere = { 18 }
+        let other = GenerationLock(url: environment.lockURL)
+        #expect(other.acquire() == .acquired)
+        let captured = Captured()
+        #expect(run(["generate", "z-image-turbo-mflux-q4", "a fox"], environment, captured: captured) == ExitCode.busy.rawValue)
+        other.release()
+    }
+
     @Test func theAppsResidentModelCountsAgainstTheMemory() {
         let scratch = Scratch()
         install(zImage, in: scratch.hub)
@@ -294,6 +308,38 @@ import Testing
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == binary.path)
         // Again is fine: the link is replaced, not duplicated.
         #expect(run(["link", bin.path], environment, captured: Captured()) == 0)
+    }
+
+    /// A link to another Turbo MLX turbo (a build folder's, beside its turbo-engine) is replaced.
+    @Test func linkReplacesALinkToAnotherBuildOfTurbo() throws {
+        let scratch = Scratch()
+        var environment = environment(scratch)
+        let binary = scratch.url.appending(path: "Turbo MLX.app/Contents/MacOS/turbo")
+        write("#!/bin/sh", to: binary)
+        environment.executablePath = binary.path
+        let built = scratch.url.appending(path: "build/bin/turbo")
+        write("#!/bin/sh", to: built)
+        write("#!/bin/sh", to: built.deletingLastPathComponent().appending(path: "turbo-engine"))
+        let bin = scratch.url.appending(path: "bin", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: bin.appending(path: "turbo").path, withDestinationPath: built.path)
+        let captured = Captured()
+        #expect(run(["link", bin.path], environment, captured: captured) == 0, "\(captured.err)")
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: bin.appending(path: "turbo").path) == binary.path)
+    }
+
+    /// LTX's Quality mode has its own steps and guidance: --json says so.
+    @Test func modelsJSONDescribesQualityMode() {
+        let scratch = Scratch()
+        let captured = Captured()
+        #expect(run(["models", "--json"], environment(scratch), captured: captured) == 0)
+        let rows = (try? JSONSerialization.jsonObject(with: Data(captured.out.utf8))) as? [[String: Any]] ?? []
+        let ltx = rows.first { $0["id"] as? String == "dgrauet/ltx-2.3-mlx-q4" }
+        let quality = (ltx?["defaults"] as? [String: Any])?["quality"] as? [String: Any]
+        #expect(quality?["steps"] as? Int == 30)
+        #expect(quality?["guidance_range"] as? [Double] == [1, 7])
+        let zImage = rows.first { $0["id"] as? String == "mflux-community/z-image-turbo-mflux-q4" }
+        #expect((zImage?["defaults"] as? [String: Any])?["quality"] == nil)
     }
 
     /// Another program called turbo (Turborepo's) is never replaced.

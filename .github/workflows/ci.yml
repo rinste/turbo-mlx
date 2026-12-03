@@ -154,8 +154,8 @@ jobs:
           "$turbo" link "$RUNNER_TEMP/bin"
           PATH="$RUNNER_TEMP/bin:$PATH" turbo doctor --json > linked.json
           grep mlx-swift_Cmlx.bundle linked.json
-          # A reader that stops early (head) does not make it crash.
-          "$turbo" models | head -1
+          # A reader that is gone before it writes (as `| head -1` soon is) does not make it crash.
+          "$turbo" models --json | (exec 0<&-; sleep 2)
           test "${PIPESTATUS[0]}" = 0
           # Not downloaded: exit 3, with the command that downloads it, nothing on stdout.
           set +e

@@ -256,6 +256,32 @@ import Testing
         #expect(plan.memoryBlocker(memory: 24, models: ModelCatalog.builtIn) == nil)
         let blocker = plan.memoryBlocker(memory: 24, models: ModelCatalog.builtIn, heldElsewhere: 18)
         #expect(blocker?.contains("Turbo MLX") == true)
+        #expect(blocker?.contains("18 GB") == true)
+    }
+
+    /// An idle engine's own footprint (Metal, MLX: a few hundred MB) is not a model in the way.
+    @Test func aSmallFootprintElsewhereIsIgnored() throws {
+        let zImage = catalogModel("mflux-community/z-image-turbo-mflux-q4")
+        var options = GenerateOptions(model: zImage.id)
+        options.prompt = "x"
+        options.saveMemory = false
+        // A Mac where the request fits with 0.2 GB to spare.
+        let peak = try #require(MemoryEstimate.peak(model: zImage, size: PixelSize(width: 1024, height: 1024), frames: nil, lowMemory: false, memory: 32))
+        let memory = peak + 2.5 + 0.2
+        let plan = try GenerationPlan(options: options, model: zImage, memory: memory, pictureSize: { _ in nil })
+        #expect(plan.memoryBlocker(memory: memory, models: ModelCatalog.builtIn) == nil)
+        #expect(plan.memoryBlocker(memory: memory, models: ModelCatalog.builtIn, heldElsewhere: 0.4) == nil)
+    }
+
+    /// The remedies are judged against what is really left: Save memory before "quit the app" when it fits.
+    @Test func theRemedyFitsWhatTheAppLeaves() throws {
+        let qwen = catalogModel("mflux-community/qwen-image-2512-mflux-q4")
+        var options = GenerateOptions(model: qwen.id)
+        options.prompt = "x"
+        options.saveMemory = false
+        let plan = try GenerationPlan(options: options, model: qwen, memory: 64, pictureSize: { _ in nil })
+        let blocker = plan.memoryBlocker(memory: 64, models: ModelCatalog.builtIn, heldElsewhere: 30)
+        #expect(blocker?.contains("--save-memory") == true)
     }
 
     @Test func aModelNoSizeFitsSaysSo() throws {

@@ -135,7 +135,13 @@ struct Session {
                 "guidance": model.defaultGuidance,
                 "guidance_adjustable": model.supportsGuidance,
                 "guidance_range": model.supportsGuidance ? [GenerationPlan.guidanceRange.lowerBound, GenerationPlan.guidanceRange.upperBound] : [1, 1],
-            ] as [String: Any],
+            ].merging(family.isLTX ? ["quality": [
+                // --quality: LTX's full, guided pipeline.
+                "steps": model.defaultSteps(quality: true),
+                "step_range": [model.stepRange(quality: true).lowerBound, model.stepRange(quality: true).upperBound],
+                "guidance": model.defaultGuidance(quality: true),
+                "guidance_range": [GenerationPlan.guidanceRange.lowerBound, GenerationPlan.guidanceRange.upperBound],
+            ] as [String: Any]] : [:]) { first, _ in first } as [String: Any],
         ]
         if let location { row["path"] = location.path }
         if let url = model.webURL { row["url"] = url.absoluteString }
@@ -218,8 +224,7 @@ struct Session {
         let loraGigabytes = options.lora.flatMap { lora in
             (try? FileManager.default.attributesOfItem(atPath: lora.path)[.size] as? Int64).map { Double($0) / Double(1 << 30) }
         } ?? 0
-        if let blocker = plan.memoryBlocker(memory: environment.memory, models: catalog, loraGigabytes: loraGigabytes,
-                                            heldElsewhere: environment.memoryHeldElsewhere()) {
+        if let blocker = plan.memoryBlocker(memory: environment.memory, models: catalog, loraGigabytes: loraGigabytes) {
             throw CLIError(.notEnoughMemory, blocker)
         }
 
@@ -262,6 +267,12 @@ struct Session {
             _ = lock.acquire(wait: true)
         }
         defer { lock.release() }
+
+        // With the lock ours, the app is not generating; what its engine still holds is its last model.
+        if let blocker = plan.memoryBlocker(memory: environment.memory, models: catalog, loraGigabytes: loraGigabytes,
+                                            heldElsewhere: environment.memoryHeldElsewhere()) {
+            throw CLIError(.notEnoughMemory, blocker)
+        }
 
         let textEncoder = locator.companionLocation(of: model)
         for (index, (seed, output)) in zip(seeds, outputs).enumerated() {
@@ -397,8 +408,11 @@ struct Session {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let link = folder.appending(path: "turbo")
         if let existing = try? FileManager.default.destinationOfSymbolicLink(atPath: link.path) {
-            // Only a link to a Turbo MLX turbo is replaced (an earlier `turbo link`, an older app).
-            guard existing == target || existing.hasSuffix(".app/Contents/MacOS/turbo") else {
+            // Only a link to a Turbo MLX turbo is replaced (an earlier `turbo link`, another build):
+            // one inside an app, or beside its turbo-engine.
+            let besideEngine = URL(fileURLWithPath: existing).deletingLastPathComponent().appending(path: "turbo-engine")
+            guard existing == target || existing.hasSuffix(".app/Contents/MacOS/turbo")
+                    || FileManager.default.fileExists(atPath: besideEngine.path) else {
                 throw CLIError.usage("\(link.path) links to \(existing), another turbo: remove it first, or link into another folder")
             }
             try FileManager.default.removeItem(at: link)
