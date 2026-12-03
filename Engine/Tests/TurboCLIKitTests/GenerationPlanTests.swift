@@ -1,0 +1,225 @@
+import Foundation
+import Testing
+@testable import TurboCLIKit
+
+/// The requests must be the ones the app sends for the same settings (AppModel.generate,
+/// WorkerCommand.params): the engine has no defaults of its own.
+@Suite struct GenerationPlanTests {
+    let path = URL(fileURLWithPath: "/models/snapshot")
+    let output = URL(fileURLWithPath: "/out/a.png")
+
+    func options(_ model: String, _ prompt: String? = "a red fox", configure: (inout GenerateOptions) -> Void = { _ in }) -> GenerateOptions {
+        var options = GenerateOptions(model: model)
+        options.prompt = prompt
+        configure(&options)
+        return options
+    }
+
+    func plan(_ id: String, memory: Double = 64, _ configure: (inout GenerateOptions) -> Void = { _ in }) throws -> GenerationPlan {
+        try GenerationPlan(options: options(id, configure: configure), model: catalogModel(id), memory: memory,
+                           pictureSize: { _ in PixelSize(width: 1000, height: 800) })
+    }
+
+    @Test func aTextToImageGetsTheModelsDefaults() throws {
+        let plan = try plan("mflux-community/z-image-turbo-mflux-q4")
+        let request = plan.request(seed: 7, output: output, modelPath: path, textEncoderPath: nil)
+        #expect(request.model["family"] as? String == "z-image-turbo")
+        #expect(request.model["path"] as? String == "/models/snapshot")
+        #expect(request.model["name"] as? String == "mflux-community/z-image-turbo-mflux-q4")
+        #expect(request.model["variant"] as? String == "")
+        #expect(request.model["low_ram"] as? Bool == false)
+        #expect(request.params["prompt"] as? String == "a red fox")
+        #expect(request.params["seed"] as? Int == 7)
+        #expect(request.params["steps"] as? Int == 9)
+        #expect(request.params["guidance"] as? Double == 1)
+        #expect(request.params["width"] as? Int == 1024)
+        #expect(request.params["height"] as? Int == 1024)
+        #expect(request.params["flatten_alpha"] as? Bool == true)
+        #expect(request.params["output"] as? String == "/out/a.png")
+        #expect(request.params["upcoming_prompts"] as? [String] == [])
+        #expect(request.params["negative_prompt"] == nil)
+        #expect(plan.fileExtension == "png")
+    }
+
+    @Test func saveMemoryDefaultsOnBelow64GBAsTheAppsFirstLaunch() throws {
+        #expect(try plan("mflux-community/z-image-turbo-mflux-q4", memory: 32).lowMemory)
+        #expect(try !plan("mflux-community/z-image-turbo-mflux-q4", memory: 64).lowMemory)
+        #expect(try !plan("mflux-community/z-image-turbo-mflux-q4", memory: 32) { $0.saveMemory = false }.lowMemory)
+    }
+
+    @Test func anAspectKeepsAboutTheResolutionSquared() throws {
+        let plan = try plan("mflux-community/z-image-turbo-mflux-q4") { $0.aspect = .landscape16x9; $0.resolution = 1024 }
+        #expect(plan.size == AspectRatio.landscape16x9.size(base: 1024))
+    }
+
+    @Test func aSizeIsSnappedToTheFamilysMultiple() throws {
+        #expect(try plan("mflux-community/z-image-turbo-mflux-q4") { $0.size = PixelSize(width: 1000, height: 700) }.size
+            == PixelSize(width: 1008, height: 704))
+        #expect(try plan("mlx-community/SenseNova-U1.5-8B-MoT-8step-4bit") { $0.size = PixelSize(width: 1000, height: 700) }.size
+            == PixelSize(width: 992, height: 704))
+    }
+
+    @Test func stepsOutsideTheModelsRangeAreRefusedWithTheRange() {
+        #expect(throws: CLIError.self) { try plan("mflux-community/z-image-turbo-mflux-q4") { $0.steps = 50 } }
+        do { _ = try plan("mflux-community/z-image-turbo-mflux-q4") { $0.steps = 50 } } catch let error as CLIError {
+            #expect(error.code == .usage)
+            #expect(error.message.contains("4…20") || error.message.contains("4-20"))
+        } catch {}
+    }
+
+    @Test func guidanceAndTheNegativePromptOnlyWhereTheModelHasThem() throws {
+        #expect(throws: CLIError.self) { try plan("mflux-community/z-image-turbo-mflux-q4") { $0.guidance = 4 } }
+        let qwen = try plan("mflux-community/qwen-image-2512-mflux-q4") { $0.negativePrompt = "blurry" }
+        let request = qwen.request(seed: 1, output: output, modelPath: path, textEncoderPath: nil)
+        #expect(request.params["guidance"] as? Double == 4)
+        #expect(request.params["steps"] as? Int == 20)
+        #expect(request.params["negative_prompt"] as? String == "blurry")
+        // Guidance 1 has no unconditional pass for the negative prompt to steer.
+        let off = try plan("mflux-community/qwen-image-2512-mflux-q4") { $0.negativePrompt = "blurry"; $0.guidance = 1 }
+        #expect(off.request(seed: 1, output: output, modelPath: path, textEncoderPath: nil).params["negative_prompt"] == nil)
+    }
+
+    @Test func anEditSendsItsPictures() throws {
+        let one = try plan("mflux-community/qwen-image-edit-2511-mflux-q4") { $0.images = ["/in/a.png"] }
+        #expect(one.request(seed: 1, output: output, modelPath: path, textEncoderPath: nil).params["image"] as? String == "/in/a.png")
+        let two = try plan("mflux-community/flux2-klein-4b-mflux-q4") { $0.images = ["/in/a.png", "/in/b.png"] }
+        let params = two.request(seed: 1, output: output, modelPath: path, textEncoderPath: nil).params
+        #expect(params["images"] as? [String] == ["/in/a.png", "/in/b.png"])
+        #expect(params["image"] == nil)
+    }
+
+    @Test func aModelThatNeedsAPictureRefusesToRunWithout() {
+        for id in ["mflux-community/qwen-image-edit-2511-mflux-q4", "numz/SeedVR2_comfyUI", "ddalcu/Idol-MLX-Serve-8bit"] {
+            #expect(throws: CLIError.self, "\(id)") { try plan(id) }
+        }
+        #expect(throws: CLIError.self) { try plan("mflux-community/z-image-turbo-mflux-q4") { $0.images = ["/in/a.png"] } }
+        #expect(throws: CLIError.self) { try plan("mflux-community/z-image-turbo-mflux-q4") { $0.prompt = nil } }
+    }
+
+    @Test func aLoRAOnlyOnTheFamiliesThatTakeOne() throws {
+        let lora = try plan("mflux-community/z-image-turbo-mflux-q4") { $0.lora = LoRAOption(path: "/l/style.safetensors", scale: 0.7) }
+        let loras = lora.request(seed: 1, output: output, modelPath: path, textEncoderPath: nil).params["loras"] as? [[String: Any]]
+        #expect(loras?.first?["path"] as? String == "/l/style.safetensors")
+        #expect(loras?.first?["scale"] as? Double == 0.7)
+        #expect(throws: CLIError.self) {
+            try plan("joeynyc/Ming-Image-0.1-Design-mflux-q8-te5") { $0.lora = LoRAOption(path: "/l/style.safetensors", scale: 1) }
+        }
+    }
+
+    @Test func aClipHas8kPlus1FramesSidesOf64AndItsTextEncoder() throws {
+        let plan = try plan("dgrauet/ltx-2.3-mlx-q4") { $0.duration = 5; $0.fps = 24; $0.images = ["/in/first.png"]; $0.lastImage = "/in/last.png" }
+        let request = plan.request(seed: 3, output: URL(fileURLWithPath: "/out/a.mp4"), modelPath: path,
+                                   textEncoderPath: URL(fileURLWithPath: "/models/gemma"))
+        #expect(request.params["frames"] as? Int == 121)
+        #expect(request.params["fps"] as? Double == 24)
+        #expect(request.params["width"] as? Int == 640 * 1 / 1 - (640 % 64))
+        #expect((request.params["width"] as? Int ?? 1) % 64 == 0)
+        #expect(request.params["image"] as? String == "/in/first.png")
+        #expect(request.params["last_image"] as? String == "/in/last.png")
+        #expect(request.params["steps"] as? Int == 8)
+        #expect(request.model["text_encoder_path"] as? String == "/models/gemma")
+        #expect(plan.fileExtension == "mp4")
+    }
+
+    @Test func ltxQualityModeHasItsOwnStepsAndGuidance() throws {
+        let plan = try plan("dgrauet/ltx-2.3-mlx-q4") { $0.quality = true }
+        let params = plan.request(seed: 3, output: output, modelPath: path, textEncoderPath: nil).params
+        #expect(params["quality"] as? Bool == true)
+        #expect(params["steps"] as? Int == 30)
+        #expect(params["guidance"] as? Double == 3)
+        #expect(throws: CLIError.self) { try self.plan("mflux-community/z-image-turbo-mflux-q4") { $0.quality = true } }
+    }
+
+    @Test func ltx25PicksItsOwnLength() throws {
+        let plan = try plan("dgrauet/ltx-2.5-mlx-q4") { $0.autoDuration = true }
+        #expect(plan.request(seed: 3, output: output, modelPath: path, textEncoderPath: nil).params["auto_duration"] as? Bool == true)
+        #expect(throws: CLIError.self) { try self.plan("dgrauet/ltx-2.3-mlx-q4") { $0.autoDuration = true } }
+    }
+
+    @Test func anUpscaleSendsItsPictureFactorAndNoPrompt() throws {
+        let plan = try GenerationPlan(
+            options: options("numz/SeedVR2_comfyUI", nil) { $0.images = ["/in/photo.png"]; $0.upscale = 3; $0.softness = 0.25 },
+            model: catalogModel("numz/SeedVR2_comfyUI"), memory: 64, pictureSize: { _ in PixelSize(width: 1000, height: 800) })
+        let params = plan.request(seed: 1, output: output, modelPath: path, textEncoderPath: nil).params
+        #expect(params["prompt"] as? String == "")
+        #expect(params["image"] as? String == "/in/photo.png")
+        #expect(params["upscale"] as? Double == 3)
+        #expect(params["softness"] as? Double == 0.25)
+        #expect(params["steps"] as? Int == 1)
+        #expect(plan.size == Upscale.outputSize(of: PixelSize(width: 1000, height: 800), factor: 3))
+    }
+
+    @Test func aSongNeedsLyricsOrInstrumental() throws {
+        #expect(throws: CLIError.self) { try plan("mlx-community/MiniMax-Music3-4bit") }
+        let song = try plan("mlx-community/MiniMax-Music3-4bit") { $0.instrumental = true; $0.duration = 30 }
+        let params = song.request(seed: 1, output: output, modelPath: path, textEncoderPath: nil).params
+        #expect(params["lyrics"] as? String == "[instrumental]")
+        #expect(params["duration"] as? Double == 30)
+        #expect(params["width"] as? Int == 0)
+        #expect(song.fileExtension == "wav")
+    }
+
+    @Test func aSoundEffectsLengthIsInTenths() throws {
+        let plan = try plan("mlx-community/MOSS-SoundEffect-v2.0-bf16") { $0.duration = 2.34 }
+        #expect(plan.request(seed: 1, output: output, modelPath: path, textEncoderPath: nil).params["duration"] as? Double == 2.3)
+        #expect(throws: CLIError.self) { try self.plan("mlx-community/MOSS-SoundEffect-v2.0-bf16") { $0.duration = 60 } }
+    }
+
+    @Test func a3DObjectTakesAPictureAndItsDetail() throws {
+        let plan = try GenerationPlan(
+            options: options("ddalcu/Idol-MLX-Serve-8bit", nil) { $0.images = ["/in/toy.png"]; $0.gaussians = 131_072; $0.objectMode = "real" },
+            model: catalogModel("ddalcu/Idol-MLX-Serve-8bit"), memory: 64, pictureSize: { _ in nil })
+        let params = plan.request(seed: 1, output: output, modelPath: path, textEncoderPath: nil).params
+        #expect(params["num_gaussians"] as? Int == 131_072)
+        #expect(params["mode"] as? String == "real")
+        #expect(params["image"] as? String == "/in/toy.png")
+        #expect(plan.fileExtension == "glb")
+    }
+
+    @Test func transparencyIsMingsAndHalfPrecisionTheFamiliesThatHaveIt() throws {
+        let ming = try plan("joeynyc/Ming-Image-0.1-Design-mflux-q8-te5") { $0.transparent = true }
+        #expect(ming.request(seed: 1, output: output, modelPath: path, textEncoderPath: nil).params["flatten_alpha"] as? Bool == false)
+        #expect(throws: CLIError.self) { try self.plan("mflux-community/z-image-turbo-mflux-q4") { $0.transparent = true } }
+        let half = try plan("mflux-community/z-image-turbo-mflux-q4") { $0.halfPrecision = true }
+        #expect(half.request(seed: 1, output: output, modelPath: path, textEncoderPath: nil).params["precision"] as? String == "bf16")
+        #expect(throws: CLIError.self) { try self.plan("joeynyc/Ming-Image-0.1-Design-mflux-q8-te5") { $0.halfPrecision = true } }
+    }
+
+    @Test func quantizeAndVariantGoWithTheModel() throws {
+        let flux3 = try plan("black-forest-labs/flux-3-image-klein")
+        let model = flux3.request(seed: 1, output: output, modelPath: path, textEncoderPath: nil).model
+        #expect(model["quantize"] as? Int == 8)
+        #expect(model["variant"] as? String == "flux3-image-klein")
+    }
+
+    @Test func theCommandLineIsTheWiresJSON() throws {
+        let request = try plan("mflux-community/z-image-turbo-mflux-q4").request(seed: 7, output: output, modelPath: path, textEncoderPath: nil)
+        let line = request.commandLine(id: "job-1")
+        #expect(!line.contains("\n"))
+        let decoded = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+        #expect(decoded?["cmd"] as? String == "generate")
+        #expect(decoded?["id"] as? String == "job-1")
+        #expect((decoded?["params"] as? [String: Any])?["output"] as? String == "/out/a.png")
+    }
+}
+
+@Suite struct MemoryCheckTests {
+    @Test func aRequestTheMacCannotHoldIsRefusedWithARemedy() throws {
+        let qwen = catalogModel("mflux-community/qwen-image-2512-mflux-q4")
+        var options = GenerateOptions(model: qwen.id)
+        options.prompt = "x"
+        options.saveMemory = false
+        let plan = try GenerationPlan(options: options, model: qwen, memory: 24, pictureSize: { _ in nil })
+        let blocker = plan.memoryBlocker(memory: 24, models: ModelCatalog.builtIn)
+        #expect(blocker?.contains("--save-memory") == true)
+        #expect(plan.memoryBlocker(memory: 128, models: ModelCatalog.builtIn) == nil)
+    }
+
+    @Test func aModelNoSizeFitsSaysSo() throws {
+        let ltx = catalogModel("dgrauet/ltx-2.3-mlx-q8")
+        var options = GenerateOptions(model: ltx.id)
+        options.prompt = "x"
+        let plan = try GenerationPlan(options: options, model: ltx, memory: 8, pictureSize: { _ in nil })
+        #expect(plan.memoryBlocker(memory: 8, models: ModelCatalog.builtIn) != nil)
+    }
+}
