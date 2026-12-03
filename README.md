@@ -107,6 +107,44 @@ models want more, see the table) and room on the disk for the models you pick.
 | Undo a change to the settings | ⌘Z |
 | Settings / Engine Log | ⌘, / ⌥⌘L |
 
+## Command line and coding agents
+
+The app carries `turbo`, a command line for the same models, folder and engine: for scripts,
+batch jobs, and coding agents that make assets for you (a hero image, an icon, a placeholder
+clip) without anything leaving the Mac. Put it on your PATH once:
+
+```bash
+"/Applications/Turbo MLX.app/Contents/MacOS/turbo" link    # links ~/.local/bin/turbo
+```
+
+```bash
+turbo models --installed                      # what is downloaded, what fits this Mac
+turbo download z-image-turbo-mflux-q4         # resumable, into the app's models folder
+turbo generate z-image-turbo-mflux-q4 "a lighthouse at dusk, film photo" --aspect 3:2 --seed 7
+turbo generate qwen-image-edit "make it winter" --image photo.png --out winter.png
+turbo generate ltx-2.3-mlx-q4 "waves at sunset, gulls" --duration 5 --json
+turbo upscale photo.png --scale 2
+turbo doctor
+```
+
+The paths of the files it makes go to stdout (one JSON object per file with `--json`), progress
+and the seed to stderr, and the exit code says what happened (3: model not downloaded, 4: not
+enough memory, 6: the app is generating…); `turbo help generate` lists every option. The app and
+`turbo` never generate at the same time: whichever starts second waits. The sealed (App Store)
+build cannot carry it: every tool of a sandboxed app sold there must be sandboxed too.
+
+For coding agents there is a plugin, [plugins/turbo-mlx](plugins/turbo-mlx), with a skill that
+teaches them to check the Mac, ask before downloading a model, generate and report the seed. In
+Claude Code:
+
+```bash
+claude plugin marketplace add rinste/turbo-mlx
+claude plugin install turbo-mlx@turbo-mlx
+```
+
+Codex, GitHub Copilot, Cursor, Antigravity, the Gemini CLI and others: see
+[plugins/turbo-mlx/README.md](plugins/turbo-mlx/README.md).
+
 ## Models
 
 *Minimum RAM* is the memory your Mac needs for the model; *Download* is the space it takes on
