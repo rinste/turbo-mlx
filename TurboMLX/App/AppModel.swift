@@ -142,7 +142,7 @@ final class AppModel {
     }
     /// Held while a job runs, so that the `turbo` command-line tool never generates at the same
     /// time (and waits, or says so); the app waits for the tool's generation the same way.
-    @ObservationIgnored private let generationLock = GenerationLock()
+    private let generationLock = GenerationLock()
     @ObservationIgnored private var waitingForTool = false
     var viewer = ViewerSelection.live
     var alert: AppAlert?
