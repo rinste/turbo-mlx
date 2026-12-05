@@ -43,6 +43,50 @@ public struct KeyframeSpec: Decodable, Equatable {
     }
 }
 
+/// LTX: a clip an IC-LoRA reads beside the prompt (its reference), and how firmly its tokens hold
+/// (1 when absent: kept clean throughout).
+public struct ReferenceVideoSpec: Decodable, Equatable {
+    public let path: String
+    public let strength: Double?
+
+    public init(path: String, strength: Double? = nil) {
+        self.path = path
+        self.strength = strength
+    }
+}
+
+/// LTX: a clip whose part between `start` and `end` (seconds) is made again from the prompt, the
+/// rest of its picture and sound kept. The sound of that part is made again with it, or, with
+/// `keep_sound`, the clip's own sound is kept whole.
+public struct RetakeSpec: Decodable, Equatable {
+    public let path: String
+    public let start: Double
+    public let end: Double
+    public let keepSound: Bool?
+
+    public init(path: String, start: Double, end: Double, keepSound: Bool? = nil) {
+        self.path = path
+        self.start = start
+        self.end = end
+        self.keepSound = keepSound
+    }
+}
+
+/// LTX: a clip continued by `frames` new frames (a multiple of 8, rounded up), its last 25 frames
+/// and their sound carried into them. The file holds the new frames alone, or, with `whole`, the
+/// clip and its continuation.
+public struct ExtendSpec: Decodable, Equatable {
+    public let path: String
+    public let frames: Int
+    public let whole: Bool?
+
+    public init(path: String, frames: Int, whole: Bool? = nil) {
+        self.path = path
+        self.frames = frames
+        self.whole = whole
+    }
+}
+
 /// One image to generate.
 public struct GenerationParams: Decodable {
     public let prompt: String
@@ -68,6 +112,21 @@ public struct GenerationParams: Decodable {
     /// LTX: the images the clip passes through between its first and its last frame, each at a
     /// pixel frame of the clip asked for (`frames`; a negative one counts back from its end).
     public let keyframes: [KeyframeSpec]?
+    /// LTX: the clip an IC-LoRA reads (`reference_video`), and the passes made with it: "none"
+    /// (the default: one pass at the size asked, the clip read throughout, as Lightricks runs its
+    /// IC-LoRAs), "plain" (half the size, then a second pass on the model alone, as the
+    /// reference's two-stage IC-LoRA pipeline) or "lora" (the second pass with the LoRAs and the
+    /// clip read again at full size). The result is the size asked, as long as the clip (or
+    /// `frames`), at the clip's frame rate unless `fps` says otherwise, with the clip's sound.
+    public let referenceVideo: ReferenceVideoSpec?
+    public let secondPass: String?
+    /// LTX: a part of a clip made again (`retake`), or a clip continued (`extend`); the clip's own
+    /// frame rate is the result's.
+    public let retake: RetakeSpec?
+    public let extend: ExtendSpec?
+    /// LTX: how fast the motion goes against the frame rate the clip plays at (1: real time, 0.2:
+    /// five times slower), for a LoRA trained on it (Slow Motion Control).
+    public let speed: Double?
     /// The pictures an image is edited from, in order, for the families that read several (FLUX.2
     /// Klein, Qwen-Image Edit); taken over `image` when there are any.
     public let images: [String]?

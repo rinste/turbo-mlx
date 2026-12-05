@@ -33,12 +33,18 @@ public enum LTXError: LocalizedError {
     case videoOnly
     case missingFile(String, URL)
     case unreadableImage(String)
+    case clipNeedsDistilled
+    case unknownPasses(String)
+    case emptyRetake(Double, Double)
 
     public var errorDescription: String? {
         switch self {
         case .videoOnly: "LTX-2 makes videos, not still images."
         case .missingFile(let name, let url): "The LTX-2 model at \(url.path) has no \(name)."
         case .unreadableImage(let path): "Could not read the reference image \(path)."
+        case .clipNeedsDistilled: "A clip is read by the distilled model only: run it without quality."
+        case .unknownPasses(let passes): "Unknown second_pass \"\(passes)\": none, plain or lora."
+        case .emptyRetake(let start, let end): "The retake from \(start) s to \(end) s holds no frame of the clip."
         }
     }
 }
@@ -94,11 +100,11 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
 
     private var prompter: Gemma3Prompter?
     private var textSide: (gemma: LTXTextTower, connector: LTXTextConnector)?
-    private var transformer: LTXTransformer?
+    var transformer: LTXTransformer?
     /// Which of the pack's two transformers `transformer` is: one is in memory at a time.
     private var transformerVariant = TransformerVariant.distilled
     /// The transformer has generated since it was loaded: its weights are resident.
-    private var transformerUsed = false
+    var transformerUsed = false
 
     enum TransformerVariant {
         /// `transformer-distilled*`: the distilled pipeline, and the full pipeline's stage 2.
@@ -113,7 +119,7 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
     private var encoderStatistics: LTXEncoderStatistics?
     private var durationHead: LTXDurationHead?
     /// Embeddings per prompt: video [1, T, 4096] and audio [1, T, 2048].
-    private var promptCache: [String: (video: MLXArray, audio: MLXArray)] = [:]
+    var promptCache: [String: (video: MLXArray, audio: MLXArray)] = [:]
 
     /// `pack` is a dgrauet LTX-2.3 or LTX-2.5 folder; `textEncoder` the Gemma 3 12B folder, which
     /// LTX-2.5 packs do not need (`select_text_encoder`: they have their own Gemma 4).
@@ -150,12 +156,12 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
             ? ("vae_decoder_conv", "vae_encoder_conv") : ("vae_decoder", "vae_encoder")
     }
 
-    private func videoDecoder() throws -> LTXVideoDecoder {
+    func videoDecoder() throws -> LTXVideoDecoder {
         let name = videoVAENames.decoder
         return try loadModule(LTXVideoDecoder(), file: "\(name).safetensors") { LTXVideoDecoder.weights($0, prefix: "\(name).") }
     }
 
-    private func videoEncoder() throws -> LTXVideoEncoder {
+    func videoEncoder() throws -> LTXVideoEncoder {
         let name = videoVAENames.encoder
         return try loadModule(LTXVideoEncoder(), file: "\(name).safetensors") { LTXVideoEncoder.weights($0, prefix: "\(name).") }
     }
@@ -169,7 +175,7 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
         throw LTXError.missingFile("\(stems[0]).safetensors", pack)
     }
 
-    private func file(_ name: String) throws -> URL {
+    func file(_ name: String) throws -> URL {
         let url = pack.appending(path: name)
         guard FileManager.default.fileExists(atPath: url.path) else { throw LTXError.missingFile(name, pack) }
         return url
@@ -271,7 +277,7 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
         return module
     }
 
-    private func loadModule<M: Module>(_ module: M, file name: String, weights: ([String: MLXArray]) -> [String: MLXArray]) throws -> M {
+    func loadModule<M: Module>(_ module: M, file name: String, weights: ([String: MLXArray]) -> [String: MLXArray]) throws -> M {
         try WeightLoading.apply(weights(try loadArrays(url: file(name))), to: module)
         return module
     }
@@ -336,7 +342,9 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
     }
 
     public func totalSteps(_ request: FamilyRequest) -> Int {
-        stage1Steps(request) + LTXConfig.stage2Sigmas.count - 1
+        // An IC-LoRA's single pass (the default) and a retake run one stage.
+        if request.retake != nil || (request.referenceVideo != nil && request.secondPass == "none") { return stage1Steps(request) }
+        return stage1Steps(request) + LTXConfig.stage2Sigmas.count - 1
     }
 
     private func stage1Steps(_ request: FamilyRequest) -> Int {
@@ -356,6 +364,21 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
         let previousLimit = Memory.cacheLimit
         Memory.cacheLimit = min(previousLimit, 4 << 30)
         defer { Memory.cacheLimit = previousLimit }
+        if request.quality, request.referenceVideo != nil || request.retake != nil || request.extend != nil {
+            throw LTXError.clipNeedsDistilled
+        }
+        if let reference = request.referenceVideo {
+            return try generateReferenced(request, reference: reference, phase: phase, progress: progress, isCancelled: isCancelled,
+                                          audio: audioSink, frames: sink)
+        }
+        if let retake = request.retake {
+            return try generateRetake(request, retake: retake, phase: phase, progress: progress, isCancelled: isCancelled,
+                                      audio: audioSink, frames: sink)
+        }
+        if let extend = request.extend {
+            return try generateExtended(request, extend: extend, phase: phase, progress: progress, isCancelled: isCancelled,
+                                        audio: audioSink, frames: sink)
+        }
         let stage2Sigmas = LTXConfig.stage2Sigmas
         let totalSteps = totalSteps(request)
         if request.quality, !hasDevTransformer { throw LTXError.missingFile("transformer-dev.safetensors", pack) }
@@ -371,6 +394,9 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
         // The length, which the model may pick from the encoded prompt.
         let frames = try resolvedFrames(request) ?? 121
         let geometry = LTXGeometry(width: request.width, height: request.height, frames: frames, fps: request.fps ?? 24)
+        // Slow Motion Control: the clip plays at its frame rate, its motion is placed in time at
+        // that rate over `speed` (0.2: five times as many frames a second of motion).
+        let motionFps = geometry.fps / min(max(request.speed ?? 1, 0.01), 1)
 
         let reference = try request.imagePath.map { try LTXReferenceImage(path: $0) }
         let ending = try request.lastImagePath.map { try LTXReferenceImage(path: $0) }
@@ -387,7 +413,7 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
         let (h1, w1) = (geometry.latentHeight / 2, geometry.latentWidth / 2)
         let audioTokens = geometry.audioTokens
         var video1 = Self.initialState(shape: [1, f * h1 * w1, 128], seed: request.seed)
-        var videoPositions1 = Self.videoPositions(frames: f, height: h1, width: w1, fps: geometry.fps)
+        var videoPositions1 = Self.videoPositions(frames: f, height: h1, width: w1, fps: motionFps)
         if let reference, let encoder {
             let tokens = reference.tokens(width: w1 * 32, height: h1 * 32, encoder: encoder)
             video1 = Self.conditioned(video1, firstFrame: tokens, tokensPerFrame: h1 * w1)
@@ -396,14 +422,14 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
             let tokens = ending.tokens(width: w1 * 32, height: h1 * 32, encoder: encoder)
             video1 = Self.appendingKeyframe(video1, tokens: tokens)
             videoPositions1 = concatenated([videoPositions1, Self.keyframePositions(
-                frame: geometry.frames - 1, height: h1, width: w1, fps: geometry.fps)], axis: 1)
+                frame: geometry.frames - 1, height: h1, width: w1, fps: motionFps)], axis: 1)
         }
         if let encoder {
             for key in keyframes {
                 let tokens = key.image.tokens(width: w1 * 32, height: h1 * 32, encoder: encoder)
                 video1 = Self.appendingKeyframe(video1, tokens: tokens, strength: key.strength)
                 videoPositions1 = concatenated([videoPositions1, Self.keyframePositions(
-                    frame: key.frame, height: h1, width: w1, fps: geometry.fps)], axis: 1)
+                    frame: key.frame, height: h1, width: w1, fps: motionFps)], axis: 1)
             }
         }
         let audio1 = Self.initialState(shape: [1, audioTokens, 128], seed: request.seed + 1)
@@ -440,7 +466,7 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
         let (h2, w2) = (h1 * 2, w1 * 2)
         let start = stage2Sigmas[0]
         var video2 = Self.renoised(upsampled, sigma: start, seed: request.seed + LTXConfig.stage2SeedOffset)
-        var videoPositions2 = Self.videoPositions(frames: f, height: h2, width: w2, fps: geometry.fps)
+        var videoPositions2 = Self.videoPositions(frames: f, height: h2, width: w2, fps: motionFps)
         if let reference, let encoder {
             let tokens = reference.tokens(width: w2 * 32, height: h2 * 32, encoder: encoder)
             video2 = Self.conditioned(video2, firstFrame: tokens, tokensPerFrame: h2 * w2)
@@ -449,14 +475,14 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
             let tokens = ending.tokens(width: w2 * 32, height: h2 * 32, encoder: encoder)
             video2 = Self.appendingKeyframe(video2, tokens: tokens)
             videoPositions2 = concatenated([videoPositions2, Self.keyframePositions(
-                frame: geometry.frames - 1, height: h2, width: w2, fps: geometry.fps)], axis: 1)
+                frame: geometry.frames - 1, height: h2, width: w2, fps: motionFps)], axis: 1)
         }
         if let encoder {
             for key in keyframes {
                 let tokens = key.image.tokens(width: w2 * 32, height: h2 * 32, encoder: encoder)
                 video2 = Self.appendingKeyframe(video2, tokens: tokens, strength: key.strength)
                 videoPositions2 = concatenated([videoPositions2, Self.keyframePositions(
-                    frame: key.frame, height: h2, width: w2, fps: geometry.fps)], axis: 1)
+                    frame: key.frame, height: h2, width: w2, fps: motionFps)], axis: 1)
             }
         }
         encoder = nil
@@ -596,7 +622,7 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
     /// `ancestralSeed`, `euler_ancestral_denoising_loop` instead (LTX-2.5's stages): each step goes
     /// down past the next sigma and is renoised back up with noise drawn from that seed, video then
     /// audio; the last step is x0 itself. `keyframeTokens` get the transformer's keyframe marker.
-    private func denoise(
+    func denoise(
         transformer: LTXTransformer, video: LTXLatentState, audio: LTXLatentState, sigmas: [Double],
         videoText: MLXArray, audioText: MLXArray, videoPositions: MLXArray, audioPositions: MLXArray,
         keyframeTokens: Int = 0, ancestralSeed: Int? = nil, onStep: () -> Void, isCancelled: () -> Bool
@@ -606,9 +632,10 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
         var noise = ancestralSeed.map { LTXNoiseSequence(seed: $0) }
         for index in 0 ..< sigmas.count - 1 {
             let (sigma, next) = (sigmas[index], sigmas[index + 1])
-            let pass = Self.passSigmas(sigma, video: video)
+            let pass = Self.passSigmas(sigma, video: video, audio: audio)
             let (videoVelocity, audioVelocity) = transformer(
                 video: videoX, audio: audioX, sigma: pass.sigma, videoTimesteps: pass.videoTimesteps,
+                audioTimesteps: pass.audioTimesteps,
                 videoText: videoText, audioText: audioText, videoPositions: videoPositions, audioPositions: audioPositions,
                 keyframeTokens: keyframeTokens
             )
@@ -626,15 +653,17 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
         return (videoX, audioX)
     }
 
-    /// A pass's sigma (bfloat16, as the reference sends it) and, where some video tokens are
-    /// preserved, the per-token timesteps `mask · σ`; then the sigmas `X0Model` takes x0 with,
-    /// in float32: the video's per token when it has timesteps.
-    static func passSigmas(_ sigma: Double, video: LTXLatentState)
-        -> (sigma: MLXArray, videoTimesteps: MLXArray?, video: MLXArray, audio: MLXArray) {
+    /// A pass's sigma (bfloat16, as the reference sends it) and, where some tokens of a stream are
+    /// preserved, its per-token timesteps `mask · σ`; then the sigmas `X0Model` takes x0 with,
+    /// in float32: each stream's per token when it has timesteps.
+    static func passSigmas(_ sigma: Double, video: LTXLatentState, audio: LTXLatentState? = nil)
+        -> (sigma: MLXArray, videoTimesteps: MLXArray?, audioTimesteps: MLXArray?, video: MLXArray, audio: MLXArray) {
         let sigmaArray = MLXArray([Float(sigma)]).asType(.bfloat16)
         let videoTimesteps: MLXArray? = video.uniform ? nil : (video.mask * Float(sigma)).squeezed(axis: -1)
+        let audioTimesteps: MLXArray? = audio.flatMap { $0.uniform ? nil : ($0.mask * Float(sigma)).squeezed(axis: -1) }
         let videoSigma = (videoTimesteps?.expandedDimensions(axis: -1) ?? sigmaArray.reshaped([1, 1, 1])).asType(.float32)
-        return (sigmaArray, videoTimesteps, videoSigma, sigmaArray.reshaped([1, 1, 1]).asType(.float32))
+        let audioSigma = (audioTimesteps?.expandedDimensions(axis: -1) ?? sigmaArray.reshaped([1, 1, 1])).asType(.float32)
+        return (sigmaArray, videoTimesteps, audioTimesteps, videoSigma, audioSigma)
     }
 
     /// What a step of `denoise` makes of its pass's velocity: x0 (`X0Model`), the preserved tokens
@@ -743,7 +772,7 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
     // MARK: Upsampling and decoding
 
     /// `_upsample_latent`: stage-1 tokens [1, F·h·w, 128] → normalized upsampled latent tokens.
-    private func upsample(_ tokens: MLXArray, frames: Int, height: Int, width: Int) throws -> MLXArray {
+    func upsample(_ tokens: MLXArray, frames: Int, height: Int, width: Int) throws -> MLXArray {
         let stats = try statistics()
         let stem = try upsamplerStem()
         let upsampler = try loadModule(LTXLatentUpsampler(), file: "\(stem).safetensors") { LTXLatentUpsampler.weights($0, stem: stem) }
@@ -757,7 +786,7 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
 
     /// Latent [1, 128, F, H, W] → frames handed to `sink` in order, decoded in tiles when the whole
     /// clip would not fit the decode budget.
-    private func decodeVideo(_ latent: MLXArray, fps: Double, isCancelled: () -> Bool, sink: (MLXArray) throws -> Void) throws {
+    func decodeVideo(_ latent: MLXArray, fps: Double, isCancelled: () -> Bool, sink: (MLXArray) throws -> Void) throws {
         let decoder = try videoDecoder()
         let previousLimit = Memory.cacheLimit
         Memory.cacheLimit = 0
@@ -801,7 +830,7 @@ public final class LTXVideoModel: VideoFamilyModel, LoRAAdaptable {
     }
 
     /// Audio latent tokens [1, T, 128] → 48 kHz stereo [2, samples] float32.
-    private func decodeAudio(_ tokens: MLXArray) throws -> MLXArray {
+    func decodeAudio(_ tokens: MLXArray) throws -> MLXArray {
         let decoder = try loadModule(LTXAudioDecoder(), file: "audio_vae.safetensors", weights: LTXAudioDecoder.weights)
         let vocoder = try loadModule(LTXVocoder(), file: "vocoder.safetensors", weights: LTXVocoder.weights)
         let count = tokens.shape[1]

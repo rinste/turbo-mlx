@@ -372,11 +372,12 @@ final class LTXTransformer: Module {
     ///   - video: [B, Nv, 128] patchified video latent; `audio` [B, Na, 128].
     ///   - sigma: [B] bfloat16, the step's noise level.
     ///   - videoTimesteps: [B, Nv] per-token timesteps when some tokens are conditioning (nil: all
-    ///     at `sigma`).
+    ///     at `sigma`); `audioTimesteps` [B, Na] the same for the sound (a retake keeps its sound
+    ///     outside the part made again).
     ///   - keyframeTokens: the first tokens, which get the keyframe marker (2.5: the first latent
     ///     frame, one pixel frame); ignored by a model without it.
     func callAsFunction(
-        video: MLXArray, audio: MLXArray, sigma: MLXArray, videoTimesteps: MLXArray?,
+        video: MLXArray, audio: MLXArray, sigma: MLXArray, videoTimesteps: MLXArray?, audioTimesteps: MLXArray? = nil,
         videoText: MLXArray, audioText: MLXArray, videoPositions: MLXArray, audioPositions: MLXArray,
         keyframeTokens: Int = 0, perturbation: LTXPerturbation = .none
     ) -> (video: MLXArray, audio: MLXArray) {
@@ -408,14 +409,24 @@ final class LTXTransformer: Module {
             (videoModulation, videoEmbedded) = (.shared(params), .shared(embedded))
             crossVideo = .shared(crossVideoAdaln(timestepEmbedding).params)
         }
-        let (audioParams, audioEmbeddedTimestep) = audioAdalnSingle(timestepEmbedding)
+        let audioModulation: LTXModulation
+        let audioEmbedded: LTXModulation
+        let crossAudio: LTXModulation
+        if let audioTimesteps {
+            (audioModulation, audioEmbedded) = perToken(audioAdalnSingle, timesteps: audioTimesteps)
+            crossAudio = perToken(crossAudioAdaln, timesteps: audioTimesteps).params
+        } else {
+            let (params, embedded) = audioAdalnSingle(timestepEmbedding)
+            (audioModulation, audioEmbedded) = (.shared(params), .shared(embedded))
+            crossAudio = .shared(crossAudioAdaln(timestepEmbedding).params)
+        }
 
         let context = LTXBlockContext(
             perturbation: perturbation,
             video: videoModulation,
-            audio: .shared(audioParams),
+            audio: audioModulation,
             crossVideo: crossVideo,
-            crossAudio: .shared(crossAudioAdaln(timestepEmbedding).params),
+            crossAudio: crossAudio,
             crossGateToVideo: gateToVideoAdaln(gateEmbedding).params,
             crossGateToAudio: gateToAudioAdaln(gateEmbedding).params,
             videoPrompt: promptAdalnSingle(timestepEmbedding).params,
@@ -440,8 +451,7 @@ final class LTXTransformer: Module {
         }
 
         let videoOut = outputBlock(videoHidden, embedded: videoEmbedded.gathered(), table: scaleShiftTable, projection: projOut)
-        let audioOut = outputBlock(audioHidden, embedded: audioEmbeddedTimestep.expandedDimensions(axis: 1),
-                                   table: audioScaleShiftTable, projection: audioProjOut)
+        let audioOut = outputBlock(audioHidden, embedded: audioEmbedded.gathered(), table: audioScaleShiftTable, projection: audioProjOut)
         return (videoOut, audioOut)
     }
 

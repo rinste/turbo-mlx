@@ -36,6 +36,7 @@ public final class LoRAAdapters {
         case unsupported(String, String)
         case noMatch(String, String, [String])
         case doesNotFit(String, String, Int, Int, [String])
+        case conflictingReferenceScale(String, Int, Int)
 
         public var errorDescription: String? {
             switch self {
@@ -47,6 +48,8 @@ public final class LoRAAdapters {
                 "The LoRA \(name) is not for \(model): none of its layers (\(paths.joined(separator: ", "))) is one of the model’s."
             case .doesNotFit(let name, let model, let failed, let total, let examples):
                 "The LoRA \(name) does not fit \(model): \(failed) of the \(total) layers it adapts are not the model’s, or not of its size (\(examples.joined(separator: "; ")))."
+            case .conflictingReferenceScale(let name, let first, let second):
+                "The LoRA \(name) wants its reference clip \(second) times smaller than the clip, another LoRA \(first) times: they cannot be used together."
             }
         }
     }
@@ -54,6 +57,11 @@ public final class LoRAAdapters {
     public let table: LoRAMapping.Table
     /// What the model carries (on `module`, or as soon as the family loads it), in order.
     public private(set) var specs: [LoRASpec] = []
+    /// Off: the layers run without their adapters (an IC-LoRA's second stage), on the module and on
+    /// a module loaded again until it is turned back on.
+    public private(set) var suspended = false
+    /// The adapted layers on the module, which `suspend` turns off and on.
+    private var installed: [LoRALinear] = []
     /// The module they are on.
     private weak var module: Module?
     /// The layers replaced, by path, as they were.
@@ -84,6 +92,26 @@ public final class LoRAAdapters {
         }
     }
 
+    /// Turns the adapters off (`true`) or back on, without loading anything.
+    public func suspend(_ off: Bool) {
+        suspended = off
+        for layer in installed { layer.active = !off }
+    }
+
+    /// `read_lora_reference_downscale_factor`: how much smaller than the clip an IC-LoRA was trained
+    /// to see its reference (`reference_downscale_factor` in the file's metadata; 1 without it). Two
+    /// LoRAs that ask for different factors cannot be used together.
+    public func referenceDownscaleFactor() throws -> Int {
+        var factor = 1
+        for spec in specs {
+            let value = Int(SafetensorsHeader.metadata(URL(fileURLWithPath: spec.path))["reference_downscale_factor"] ?? "") ?? 1
+            guard value != 1 else { continue }
+            if factor != 1, factor != value { throw LoRAError.conflictingReferenceScale(spec.name, factor, value) }
+            factor = value
+        }
+        return factor
+    }
+
     /// The same LoRAs on a module the family has just loaded again.
     @discardableResult
     public func reapply(on module: Module) throws -> [String] {
@@ -109,14 +137,19 @@ public final class LoRAAdapters {
 
         var replacements: [(String, Module)] = []
         var replaced: [String: Linear] = [:]
+        var layers: [LoRALinear] = []
         for (path, list) in deltas {
             guard let base = linears[path] else { continue }
             replaced[path] = base
-            replacements.append((path, LoRALinear(base: base, deltas: list)))
+            let layer = LoRALinear(base: base, deltas: list)
+            layer.active = !suspended
+            layers.append(layer)
+            replacements.append((path, layer))
         }
         try Self.update(module, with: replacements, leaves: leaves)
         self.module = module
         originals = replaced
+        installed = layers
         return log
     }
 
@@ -124,6 +157,7 @@ public final class LoRAAdapters {
     private func restore() {
         defer {
             originals = [:]
+            installed = []
             module = nil
         }
         guard let module, !originals.isEmpty else { return }
@@ -254,6 +288,7 @@ final class LoRALinear: Linear {
     private final class Wrapped {
         let base: Linear
         let deltas: [LoRADelta]
+        var active = true
 
         init(base: Linear, deltas: [LoRADelta]) {
             self.base = base
@@ -262,6 +297,11 @@ final class LoRALinear: Linear {
     }
 
     private let wrapped: Wrapped
+    /// Off, the layer is the one it wraps (`LoRAAdapters.suspend`).
+    var active: Bool {
+        get { wrapped.active }
+        set { wrapped.active = newValue }
+    }
 
     init(base: Linear, deltas: [LoRADelta]) {
         wrapped = Wrapped(base: base, deltas: deltas)
@@ -273,6 +313,7 @@ final class LoRALinear: Linear {
 
     override func callAsFunction(_ x: MLXArray) -> MLXArray {
         let output = wrapped.base(x)
+        guard wrapped.active else { return output }
         let deltas = wrapped.deltas
         if deltas.count == 1, let delta = deltas.first {
             return output + delta.scale * matmul(matmul(x, delta.down), delta.up)
@@ -283,5 +324,19 @@ final class LoRALinear: Linear {
             sum = sum + delta.scale * matmul(matmul(x, delta.down), delta.up)
         }
         return output + sum
+    }
+}
+
+/// The JSON header of a `.safetensors` file, read without its tensors.
+enum SafetensorsHeader {
+    /// The file's `__metadata__` strings (empty when it has none or cannot be read).
+    static func metadata(_ url: URL) -> [String: String] {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return [:] }
+        defer { try? handle.close() }
+        guard let prefix = try? handle.read(upToCount: 8), prefix.count == 8 else { return [:] }
+        let length = prefix.withUnsafeBytes { $0.loadUnaligned(as: UInt64.self) }.littleEndian
+        guard length > 0, length < 100_000_000, let header = try? handle.read(upToCount: Int(length)),
+              let json = try? JSONSerialization.jsonObject(with: header) as? [String: Any] else { return [:] }
+        return json["__metadata__"] as? [String: String] ?? [:]
     }
 }

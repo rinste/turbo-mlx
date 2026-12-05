@@ -316,6 +316,264 @@ enum VerifyLTX {
 
         // 10. The full pipeline (the app's Quality mode), where the fixture has its references.
         ok = try verifyQuality(fixture: fixture, model: model, keyframeTokens: keyframes.stage1) && ok
+        // 11. An IC-LoRA run's reference conditioning, where the fixture has its references.
+        ok = try verifyIC(fixture: fixture, model: model) && ok
+        // 12. A retake and an extension, where the fixture has their references.
+        ok = try verifyEdit(fixture: fixture, model: model, mode: "retake") && ok
+        ok = try verifyEdit(fixture: fixture, model: model, mode: "extend") && ok
+        return ok
+    }
+
+    /// make_ltx_fixture.py --retake / --extend: the audio encoder (the mel from the reference's
+    /// waveform, the latent from its mel; the waveform AVFoundation reads against ffmpeg's, shown),
+    /// the clip's latents from the reference's pixels (our own pixels shown: ffmpeg scales and
+    /// converts its own way), the window, the states each stage starts from, each stage's first
+    /// pass on the reference's inputs (which decides), its whole loop from its state (shown:
+    /// bfloat16 drifts over the steps), and the result put together from the reference's parts.
+    static func verifyEdit(fixture: URL, model: LTXVideoModel, mode: String) throws -> Bool {
+        let folder = fixture.appending(path: mode, directoryHint: .isDirectory)
+        guard let data = try? Data(contentsOf: folder.appending(path: "edit.json")),
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let clip = json["clip"] as? String
+        else { return true }
+        let references = try loadArrays(url: folder.appending(path: "references.safetensors"))
+        func reference(_ name: String) throws -> MLXArray {
+            guard let array = references[name] else { throw Verify.VerifyError.missingReference("\(mode)/\(name)") }
+            return array
+        }
+        let fps = (json["fps"] as? NSNumber)?.doubleValue ?? 24
+        let seed = (json["seed"] as? NSNumber)?.intValue ?? 42
+        print("  \(mode == "retake" ? "a retake" : "an extension") (ltx-2-mlx \(json["ltx_2_mlx"] as? String ?? "?")):")
+        var ok = true
+
+        // The sound: read, as mel, encoded.
+        let waveform = try reference("waveform")
+        let source = try LTXVideoSource(path: clip)
+        if let own = try source.sound(seconds: Double(waveform.dim(2)) / 16000, rate: 16000), own.dim(1) == waveform.dim(2) {
+            ok = Verify.report("sound, AVFoundation", got: own, want: waveform[0], counts: false) && ok
+        } else {
+            print("  · sound, AVFoundation: not the reference's length")
+        }
+        ok = Verify.report("mel", got: LTXVideoModel.soundMel(waveform[0]), want: try reference("mel")) && ok
+        let soundLatent = try reference("sound_latent")
+        ok = Verify.report("audio latent", got: try model.soundLatent(mel: try reference("mel")), want: soundLatent) && ok
+
+        // The clip's latent (an extension's at full size, then at half).
+        let pixels = try reference("source1_pixels")
+        let latent = try reference("source1_latent")
+        ok = Verify.report("clip latent", got: try model.clipTokens(pixels: pixels), want: LTXVideoModel.latentTokens(latent)) && ok
+        let frames = try source.frames(count: pixels.dim(2))
+        let ownPixels = LTXVideoSource.prepared(frames, width: pixels.dim(4), height: pixels.dim(3), frames: pixels.dim(2))
+        ok = Verify.report("pixels, own frames", got: ownPixels, want: pixels, counts: false) && ok
+        let videoText = try reference("video_embeds")
+        let audioText = try reference("audio_embeds")
+        let sound = LTXVideoModel.latentTokens(soundLatent)
+
+        func firstPass(_ step: Int, keyframeTokens: Int, label: String) throws -> Bool {
+            let pass = try model.transformerPass(
+                video: try reference("step\(step)_video_in"), audio: try reference("step\(step)_audio_in"),
+                sigma: try reference("step\(step)_sigma"),
+                videoTimesteps: references["step\(step)_video_timesteps"], audioTimesteps: references["step\(step)_audio_timesteps"],
+                videoText: videoText, audioText: audioText,
+                videoPositions: try reference("step\(step)_video_positions"), audioPositions: try reference("step\(step)_audio_positions"),
+                keyframeTokens: keyframeTokens
+            )
+            var ok = Verify.report("\(label) video", got: pass.video, want: try reference("step\(step)_video_velocity"))
+            ok = Verify.report("\(label) audio", got: pass.audio, want: try reference("step\(step)_audio_velocity")) && ok
+            return ok
+        }
+        func compareStates(_ stage: Int, _ states: (video: (latent: MLXArray, clean: MLXArray, mask: MLXArray),
+                                                    audio: (latent: MLXArray, clean: MLXArray, mask: MLXArray))) throws -> Bool {
+            var ok = Verify.report("stage \(stage) video", got: states.video.latent, want: try reference("stage\(stage)_video_init"))
+            ok = Verify.report("stage \(stage) clean", got: states.video.clean, want: try reference("stage\(stage)_video_clean")) && ok
+            ok = Verify.report("stage \(stage) mask", got: states.video.mask, want: try reference("stage\(stage)_video_mask")) && ok
+            ok = Verify.report("stage \(stage) audio", got: states.audio.latent, want: try reference("stage\(stage)_audio_init")) && ok
+            ok = Verify.report("stage \(stage) audio clean", got: states.audio.clean, want: try reference("stage\(stage)_audio_clean")) && ok
+            ok = Verify.report("stage \(stage) audio mask", got: states.audio.mask, want: try reference("stage\(stage)_audio_mask")) && ok
+            let dtypes = [(states.video.latent, "stage\(stage)_video_init"), (states.audio.latent, "stage\(stage)_audio_init")]
+            for (got, name) in dtypes where got.dtype != (try reference(name)).dtype {
+                print("  ✗ \(name): \(got.dtype), the reference's \((try reference(name)).dtype)")
+                ok = false
+            }
+            return ok
+        }
+        func loop(_ stage: Int, keyframeTokens: Int, ancestralSeed: Int?) throws -> Bool {
+            let sigmas = try reference("stage\(stage)_sigmas").asArray(Float.self).map(Double.init)
+            let first = stage == 1 ? 0 : (try reference("stage1_sigmas")).dim(0) - 1
+            let result = try model.denoiseStage(
+                video: (try reference("stage\(stage)_video_init"), try reference("stage\(stage)_video_clean"), try reference("stage\(stage)_video_mask")),
+                audio: (try reference("stage\(stage)_audio_init"), try reference("stage\(stage)_audio_clean"), try reference("stage\(stage)_audio_mask")),
+                sigmas: sigmas, videoText: videoText, audioText: audioText,
+                videoPositions: try reference("step\(first)_video_positions"), audioPositions: try reference("step\(first)_audio_positions"),
+                keyframeTokens: keyframeTokens, ancestralSeed: ancestralSeed
+            )
+            var ok = Verify.report("stage \(stage) video loop", got: result.video, want: try reference("stage\(stage)_video_out"), counts: false)
+            ok = Verify.report("stage \(stage) audio loop", got: result.audio, want: try reference("stage\(stage)_audio_out"), counts: false) && ok
+            return ok
+        }
+        func keyframes(_ stage: Int, tokensPerFrame: Int) throws -> Bool {
+            guard let wanted = references["stage\(stage)_video_keyframes_mask"] else { return true }
+            let got = concatenated([MLXArray.ones([1, tokensPerFrame, 1]), MLXArray.zeros([1, wanted.dim(1) - tokensPerFrame, 1])], axis: 1)
+            return Verify.report("stage \(stage) keyframes", got: got, want: wanted.asType(.float32))
+        }
+
+        if mode == "retake" {
+            let (f, h, w) = (latent.dim(2), latent.dim(3), latent.dim(4))
+            let asked = json["window"] as? [Int] ?? [1, 2]
+            let window = asked[0] ..< asked[1]
+            // The window in seconds, from its first pixel frame to the end of its last.
+            let start = Double(max(0, window.lowerBound * 8 - 7)) / fps
+            let end = Double(window.upperBound == 1 ? 1 : (window.upperBound - 1) * 8 + 1) / fps
+            let mapped = LTXVideoModel.retakeLatentWindow(start: start, end: end, fps: fps, latentFrames: f)
+            print("  \(mapped == window ? "✓" : "✗") window            \(String(format: "%.3f–%.3f s", start, end)) → latent frames \(mapped.map { "\($0)" } ?? "none")")
+            ok = mapped == window && ok
+            let states = LTXVideoModel.retakeStates(video: LTXVideoModel.latentTokens(latent), sound: sound, window: window,
+                                                    frames: f, tokensPerFrame: h * w, fps: fps, seed: seed)
+            ok = try compareStates(1, states) && ok
+            ok = try keyframes(1, tokensPerFrame: h * w) && ok
+            ok = try firstPass(0, keyframeTokens: h * w, label: "pass 1") && ok
+            ok = try loop(1, keyframeTokens: h * w, ancestralSeed: nil) && ok
+            return ok
+        }
+
+        // An extension: the half-size latent, the carries, both stages, the result.
+        let halfPixels = try reference("source2_pixels")
+        let half = try reference("source2_latent")
+        ok = Verify.report("half latent", got: try model.clipTokens(pixels: halfPixels), want: LTXVideoModel.latentTokens(half)) && ok
+        let ownHalf = LTXVideoSource.prepared(frames, width: halfPixels.dim(4), height: halfPixels.dim(3), frames: halfPixels.dim(2))
+        ok = Verify.report("half pixels, own", got: ownHalf, want: halfPixels, counts: false) && ok
+        let carry = LTXVideoModel.extendCarry
+        let sourceFrames = latent.dim(2)
+        let carryFull = LTXVideoModel.latentTokens(latent[0..., 0..., (sourceFrames - carry.latent)...])
+        let carryHalf = LTXVideoModel.latentTokens(half[0..., 0..., (sourceFrames - carry.latent)...])
+        let soundCount = LTXVideoModel.audioTokens(frames: pixels.dim(2), fps: fps)
+        var fitted = sound
+        if fitted.dim(1) > soundCount { fitted = fitted[0..., 0 ..< soundCount, 0...] }
+        if fitted.dim(1) < soundCount {
+            fitted = concatenated([fitted, MLXArray.zeros([1, soundCount - fitted.dim(1), 128], dtype: fitted.dtype)], axis: 1)
+        }
+        let carrySound = max(1, LTXVideoModel.audioTokens(frames: carry.pixels, fps: fps))
+        let soundCarry = fitted[0..., (soundCount - carrySound)..., 0...]
+
+        let (h1, w1) = (half.dim(3), half.dim(4))
+        let stage1 = LTXVideoModel.extendStageOne(
+            videoTokens: try reference("stage1_video_init").dim(1), carry: carryHalf,
+            audioTokens: try reference("stage1_audio_init").dim(1), soundCarry: soundCarry, seed: seed
+        )
+        ok = try compareStates(1, stage1) && ok
+        ok = try keyframes(1, tokensPerFrame: h1 * w1) && ok
+        for stage in [1, 2] {
+            guard let wanted = references["stage\(stage)_noise_seed"]?.item(Int.self) else { continue }
+            let own = seed + (stage == 1 ? LTXConfig.ancestralSeedOffset : LTXConfig.stage2AncestralSeedOffset)
+            print("  \(wanted == own ? "✓" : "✗") stage \(stage) noise seed  \(own)\(wanted == own ? "" : ", the reference's \(wanted)")")
+            ok = wanted == own && ok
+        }
+        ok = try firstPass(0, keyframeTokens: h1 * w1, label: "stage 1 pass 1") && ok
+        ok = try loop(1, keyframeTokens: h1 * w1, ancestralSeed: seed + LTXConfig.ancestralSeedOffset) && ok
+
+        ok = Verify.report("upsampler", got: try model.upsampleLatent(try reference("upsample_in")), want: try reference("upsample_out")) && ok
+        let upsampled = try reference("upsample_out")
+        let (h2, w2) = (upsampled.dim(3), upsampled.dim(4))
+        let stage2 = LTXVideoModel.extendStageTwo(
+            upsampled: LTXVideoModel.latentTokens(upsampled), carry: carryFull,
+            audio: try reference("stage1_audio_out"), soundCarry: soundCarry, seed: seed
+        )
+        ok = try compareStates(2, stage2) && ok
+        let stage2First = (try reference("stage1_sigmas")).dim(0) - 1
+        ok = try firstPass(stage2First, keyframeTokens: h2 * w2, label: "stage 2 pass 1") && ok
+        ok = try loop(2, keyframeTokens: h2 * w2, ancestralSeed: seed + LTXConfig.stage2AncestralSeedOffset) && ok
+
+        // The clip's latent and the window's new frames; the clip's sound and the window's new part.
+        let windowOut = try reference("stage2_video_out")
+        let f = windowOut.dim(1) / (h2 * w2)
+        let window = windowOut[0..., 0 ..< f * h2 * w2, 0...].reshaped([1, f, h2, w2, 128]).transposed(0, 4, 1, 2, 3)
+        let joined = concatenated([latent, window[0..., 0..., carry.latent...].asType(latent.dtype)], axis: 2)
+        ok = Verify.report("joined latent", got: joined, want: try reference("video_latent")) && ok
+        let audioOut = try reference("stage2_audio_out")
+        let joinedSound = concatenated([fitted, audioOut[0..., carrySound..., 0...].asType(fitted.dtype)], axis: 1)
+        ok = Verify.report("joined sound", got: joinedSound, want: LTXVideoModel.latentTokens(try reference("audio_latent"))) && ok
+        return ok
+    }
+
+    /// make_ltx_fixture.py --ic: the clip's frames as AVFoundation decodes them against ffmpeg
+    /// (shown: the two convert YUV to RGB each their own way), the reference's pixels from
+    /// ffmpeg's frames, its tokens and positions, the state stage 1 starts from (its noise drawn
+    /// over the whole stream), the first pass on the reference's inputs (which decides) and the
+    /// whole Euler loop from its state (shown: bfloat16 drifts over the steps).
+    static func verifyIC(fixture: URL, model: LTXVideoModel) throws -> Bool {
+        let folder = fixture.appending(path: "ic", directoryHint: .isDirectory)
+        guard let data = try? Data(contentsOf: folder.appending(path: "ic.json")),
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let clip = json["clip"] as? String
+        else { return true }
+        let references = try loadArrays(url: folder.appending(path: "references.safetensors"))
+        func reference(_ name: String) throws -> MLXArray {
+            guard let array = references[name] else { throw Verify.VerifyError.missingReference("ic/\(name)") }
+            return array
+        }
+        let width = (json["width"] as? NSNumber)?.intValue ?? 384
+        let height = (json["height"] as? NSNumber)?.intValue ?? 256
+        let fps = (json["fps"] as? NSNumber)?.doubleValue ?? 24
+        let seed = (json["seed"] as? NSNumber)?.intValue ?? 42
+        let strength = (json["strength"] as? NSNumber)?.doubleValue ?? 1
+        let passes = json["passes"] as? String ?? "none"
+        print("  an IC-LoRA run (ltx-2-mlx \(json["ltx_2_mlx"] as? String ?? "?"), passes \(passes)):")
+        var ok = true
+
+        let wantedFrames = try reference("pass1_clip_frames")
+        let frames = try LTXVideoSource(path: clip).frames(count: wantedFrames.dim(0))
+        ok = Verify.report("clip frames", got: frames.asType(.float32), want: wantedFrames.asType(.float32), counts: false) && ok
+        let wantedPixels = try reference("pass1_reference_pixels")
+        let (stageHeight, stageWidth) = (wantedPixels.dim(3), wantedPixels.dim(4))
+        let pixels = LTXVideoSource.prepared(wantedFrames, width: stageWidth, height: stageHeight, frames: wantedPixels.dim(2))
+        ok = Verify.report("reference pixels", got: pixels, want: wantedPixels) && ok
+        let ownPixels = LTXVideoSource.prepared(frames, width: stageWidth, height: stageHeight, frames: wantedPixels.dim(2))
+        ok = Verify.report("pixels, own frames", got: ownPixels, want: wantedPixels, counts: false) && ok
+
+        let wantedTokens = try reference("pass1_reference_tokens")
+        ok = Verify.report("reference tokens", got: try model.clipTokens(pixels: wantedPixels), want: wantedTokens) && ok
+        let latentFrames = (wantedPixels.dim(2) - 1) / 8 + 1
+        let positions = LTXVideoModel.referencePositions(frames: latentFrames, height: stageHeight / 32, width: stageWidth / 32, fps: fps)
+        ok = Verify.report("reference positions", got: positions, want: try reference("pass1_reference_positions")) && ok
+
+        // Stage 1: the generated tokens, the reference's after them.
+        let videoIn = try reference("step0_video_in")
+        let generated = videoIn.dim(1) - wantedTokens.dim(1)
+        let (h, w) = passes == "none" ? (height / 32, width / 32) : (height / 64, width / 64)
+        let streamPositions = concatenated([
+            LTXVideoModel.referencePositions(frames: generated / (h * w), height: h, width: w, fps: fps), positions,
+        ], axis: 1)
+        ok = Verify.report("stream positions", got: streamPositions, want: try reference("step0_video_positions")) && ok
+        let state = LTXVideoModel.referencedState(tokens: generated, reference: wantedTokens, strength: strength, seed: seed)
+        ok = Verify.report("stage 1 state", got: state.latent, want: try reference("stage1_video_init")) && ok
+        ok = Verify.report("stage 1 clean", got: state.clean, want: try reference("stage1_video_clean")) && ok
+        ok = Verify.report("stage 1 mask", got: state.mask.asType(.float32), want: try reference("stage1_video_mask").asType(.float32)) && ok
+        if let wanted = references["step0_video_keyframes_mask"] {
+            let got = concatenated([MLXArray.ones([1, h * w, 1]), MLXArray.zeros([1, wanted.dim(1) - h * w, 1])], axis: 1)
+            ok = Verify.report("keyframes mask", got: got, want: wanted.asType(.float32)) && ok
+        }
+
+        let videoText = try reference("video_embeds")
+        let audioText = try reference("audio_embeds")
+        let audioPositions = try reference("step0_audio_positions")
+        let pass = try model.transformerPass(
+            video: videoIn, audio: try reference("step0_audio_in"), sigma: try reference("step0_sigma"),
+            videoTimesteps: references["step0_video_timesteps"], videoText: videoText, audioText: audioText,
+            videoPositions: try reference("step0_video_positions"), audioPositions: audioPositions, keyframeTokens: h * w
+        )
+        ok = Verify.report("pass 1 video", got: pass.video, want: try reference("step0_video_velocity")) && ok
+        ok = Verify.report("pass 1 audio", got: pass.audio, want: try reference("step0_audio_velocity")) && ok
+
+        let sigmas = try reference("stage1_sigmas").asArray(Float.self).map(Double.init)
+        let loop = try model.denoiseStage(
+            video: (try reference("stage1_video_init"), try reference("stage1_video_clean"), try reference("stage1_video_mask")),
+            audio: (try reference("stage1_audio_init"), MLXArray.zeros(try reference("stage1_audio_init").shape, dtype: .bfloat16),
+                    MLXArray.ones([1, try reference("stage1_audio_init").dim(1), 1], dtype: .bfloat16)),
+            sigmas: sigmas, videoText: videoText, audioText: audioText,
+            videoPositions: try reference("step0_video_positions"), audioPositions: audioPositions, keyframeTokens: h * w
+        )
+        ok = Verify.report("stage 1 video loop", got: loop.video, want: try reference("stage1_video_out"), counts: false) && ok
+        ok = Verify.report("stage 1 audio loop", got: loop.audio, want: try reference("stage1_audio_out"), counts: false) && ok
         return ok
     }
 

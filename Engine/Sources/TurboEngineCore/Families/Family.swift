@@ -29,6 +29,14 @@ public struct FamilyRequest {
     /// LTX: the pictures a clip passes through between its first and its last frame, each at a
     /// pixel frame (`LTXKeyframes.resolved` settles them on the clip's length).
     public var keyframes: [KeyframeSpec] = []
+    /// LTX: an IC-LoRA's reference clip and the passes made with it ("none": one, at full size;
+    /// "plain" or "lora": a second one, without or with the LoRAs); a part of a clip made again; a
+    /// clip continued; the motion's speed (1: real time).
+    public var referenceVideo: ReferenceVideoSpec?
+    public var secondPass = "none"
+    public var retake: RetakeSpec?
+    public var extend: ExtendSpec?
+    public var speed: Double?
     /// Upscalers: the factor the picture's shorter side is scaled by, the softening before (0–1).
     public var upscale: Double?
     public var softness: Double?

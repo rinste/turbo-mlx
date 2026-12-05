@@ -82,11 +82,11 @@ extension LTXVideoModel {
     /// One forward pass: the velocities. `keyframeTokens`: the first latent frame's tokens, which
     /// LTX-2.5 marks.
     public func transformerPass(
-        video: MLXArray, audio: MLXArray, sigma: MLXArray, videoTimesteps: MLXArray?,
+        video: MLXArray, audio: MLXArray, sigma: MLXArray, videoTimesteps: MLXArray?, audioTimesteps: MLXArray? = nil,
         videoText: MLXArray, audioText: MLXArray, videoPositions: MLXArray, audioPositions: MLXArray, keyframeTokens: Int = 0
     ) throws -> (video: MLXArray, audio: MLXArray) {
         let result = try transformerForVerification()(
-            video: video, audio: audio, sigma: sigma, videoTimesteps: videoTimesteps,
+            video: video, audio: audio, sigma: sigma, videoTimesteps: videoTimesteps, audioTimesteps: audioTimesteps,
             videoText: videoText, audioText: audioText, videoPositions: videoPositions, audioPositions: audioPositions,
             keyframeTokens: keyframeTokens
         )
@@ -123,7 +123,7 @@ extension LTXVideoModel {
                            uniform: part.mask.asType(.float32).min().item(Float.self) == 1)
         }
         let (videoState, audioState) = (state(video), state(audio))
-        let pass = passSigmas(sigma, video: videoState)
+        let pass = passSigmas(sigma, video: videoState, audio: audioState)
         let nextVideo = update(video.latent, velocity: video.velocity, sigma: pass.video, state: videoState, from: sigma, to: next,
                                ancestral: ancestral, noise: noise?.video)
         let nextAudio = update(audio.latent, velocity: audio.velocity, sigma: pass.audio, state: audioState, from: sigma, to: next,
@@ -231,5 +231,98 @@ extension LTXVideoModel {
             videoPositions: videoPositions, audioPositions: audioPositions, keyframeTokens: keyframeTokens,
             onStep: {}, isCancelled: { false }
         )
+    }
+}
+
+/// An IC-LoRA run for `verify` (make_ltx_fixture.py --ic): the reference clip's tokens and
+/// positions, and the state its stage starts from.
+extension LTXVideoModel {
+    /// The clip's pixels [1, 3, F, H, W] → its latent tokens [1, N, 128], tiled as a run encodes them.
+    public func clipTokens(pixels: MLXArray) throws -> MLXArray {
+        let latent = LTXEncodeTiling.encode(pixels, encoder: try encoderForVerification())
+        return latent.transposed(0, 2, 3, 4, 1).reshaped([1, -1, 128])
+    }
+
+    /// A reference's positions on its own latent grid, spread `downscale` times on the spatial axes.
+    public static func referencePositions(frames: Int, height: Int, width: Int, fps: Double, downscale: Int = 1) -> MLXArray {
+        let positions = videoPositions(frames: frames, height: height, width: width, fps: fps)
+        guard downscale != 1 else { return positions }
+        return positions * MLXArray([Float(1), Float(downscale), Float(downscale)]).reshaped([1, 1, 3])
+    }
+
+    /// Stage 1's video state: `tokens` generated tokens, the reference's appended, then noised.
+    public static func referencedState(tokens: Int, reference: MLXArray, strength: Double, seed: Int)
+        -> (latent: MLXArray, clean: MLXArray, mask: MLXArray) {
+        let state = noised(appendingKeyframe(emptyState(tokens: tokens), tokens: reference, strength: strength), sigma: 1, seed: seed)
+        return (state.latent, state.clean, state.mask)
+    }
+}
+
+/// A retake and an extension for `verify` (make_ltx_fixture.py --retake / --extend): the audio
+/// encoder, the windows, the states each stage starts from.
+extension LTXVideoModel {
+    /// A waveform [C, S] at 16 kHz → its mel [1, C, S/160 + 1, 64].
+    public static func soundMel(_ waveform: MLXArray) -> MLXArray { LTXAudioMel.mel(waveform) }
+
+    /// A mel [1, 2, T', 64] → the audio latent [1, 8, T, 16].
+    public func soundLatent(mel: MLXArray) throws -> MLXArray {
+        let encoder = try loadModule(LTXAudioEncoder(), file: "audio_vae.safetensors", weights: LTXAudioEncoder.weights)
+        let latent = encoder.encode(mel)
+        eval(latent)
+        return latent
+    }
+
+    /// A latent [1, 128, f, h, w] or [1, 8, T, 16] (audio) as tokens.
+    public static func latentTokens(_ latent: MLXArray) -> MLXArray {
+        latent.ndim == 5 ? tokens(latent) : latent.transposed(0, 2, 1, 3).reshaped([1, latent.dim(2), 128])
+    }
+
+    /// `compute_audio_token_count`.
+    public static func audioTokens(frames: Int, fps: Double) -> Int { audioTokenCount(frames: frames, fps: fps) }
+
+    /// The latent and pixel frames an extension carries from the clip.
+    public static var extendCarry: (latent: Int, pixels: Int) { (LTXExtendCarry.latentFrames, LTXExtendCarry.pixelFrames) }
+
+    public static func retakeLatentWindow(start: Double, end: Double, fps: Double, latentFrames: Int) -> Range<Int>? {
+        retakeWindow(start: start, end: end, fps: fps, latentFrames: latentFrames)
+    }
+
+    public static func retakeAudioWindow(_ window: Range<Int>, tokens: Int, fps: Double) -> Range<Int> {
+        audioWindow(window, tokens: tokens, fps: fps)
+    }
+
+    /// A retake's states: the clip's tokens with the window generated, its sound likewise, noised.
+    public static func retakeStates(
+        video: MLXArray, sound: MLXArray, window: Range<Int>, frames: Int, tokensPerFrame: Int, fps: Double, seed: Int
+    ) -> (video: (latent: MLXArray, clean: MLXArray, mask: MLXArray), audio: (latent: MLXArray, clean: MLXArray, mask: MLXArray)) {
+        let audioWindow = audioWindow(window, tokens: sound.dim(1), fps: fps)
+        let videoState = noised(LTXLatentState(
+            latent: video, clean: video, mask: windowMask(window, count: frames, tokensPerFrame: tokensPerFrame, dtype: .float32),
+            uniform: false
+        ), sigma: 1, seed: seed)
+        let audioState = noised(LTXLatentState(
+            latent: sound, clean: sound, mask: windowMask(audioWindow, count: sound.dim(1), tokensPerFrame: 1, dtype: .bfloat16),
+            uniform: false
+        ), sigma: 1, seed: seed + 1)
+        return ((videoState.latent, videoState.clean, videoState.mask), (audioState.latent, audioState.clean, audioState.mask))
+    }
+
+    /// An extension's stage 1: `videoTokens` and `audioTokens` from noise, the carries pinned first.
+    public static func extendStageOne(videoTokens: Int, carry: MLXArray, audioTokens: Int, soundCarry: MLXArray, seed: Int)
+        -> (video: (latent: MLXArray, clean: MLXArray, mask: MLXArray), audio: (latent: MLXArray, clean: MLXArray, mask: MLXArray)) {
+        let video = pinned(initialState(shape: [1, videoTokens, 128], seed: seed), prefix: carry)
+        let audio = pinned(initialState(shape: [1, audioTokens, 128], seed: seed + 1), prefix: soundCarry)
+        return ((video.latent, video.clean, video.mask), (audio.latent, audio.clean, audio.mask))
+    }
+
+    /// An extension's stage 2: the upsampled tokens and stage 1's sound renoised, the carries pinned.
+    public static func extendStageTwo(upsampled: MLXArray, carry: MLXArray, audio: MLXArray, soundCarry: MLXArray, seed: Int)
+        -> (video: (latent: MLXArray, clean: MLXArray, mask: MLXArray), audio: (latent: MLXArray, clean: MLXArray, mask: MLXArray)) {
+        let start = LTXConfig.stage2Sigmas[0]
+        let video = pinned(renoised(upsampled, sigma: start, seed: seed + LTXConfig.stage2SeedOffset), prefix: carry)
+        let sound = noised(pinned(LTXLatentState(
+            latent: audio, clean: audio, mask: MLXArray.ones([1, audio.dim(1), 1], dtype: .bfloat16), uniform: true
+        ), prefix: soundCarry), sigma: start, seed: seed + LTXConfig.stage2SeedOffset)
+        return ((video.latent, video.clean, video.mask), (sound.latent, sound.clean, sound.mask))
     }
 }

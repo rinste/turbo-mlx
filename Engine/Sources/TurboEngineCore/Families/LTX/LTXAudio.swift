@@ -148,6 +148,135 @@ final class LTXAudioDecoder: Module {
     }
 }
 
+// MARK: - Audio VAE encoder
+
+/// `AudioDownsample`: a stride-2 convolution after a causal pad (two rows above, one column right).
+final class LTXAudioDownsample: Module {
+    @ModuleInfo(key: "conv") var conv: Conv2d
+
+    init(channels: Int) {
+        _conv.wrappedValue = Conv2d(inputChannels: channels, outputChannels: channels, kernelSize: .init(3), stride: .init(2), padding: .init(0))
+        super.init()
+    }
+
+    func callAsFunction(_ x: MLXArray) -> MLXArray {
+        conv(MLX.padded(x, widths: [.init(0), .init((2, 0)), .init((0, 1)), .init(0)]))
+    }
+}
+
+final class LTXAudioDownBlock: Module {
+    @ModuleInfo(key: "block") var block: [LTXAudioResBlock]
+    @ModuleInfo(key: "downsample") var downsample: LTXAudioDownsample?
+
+    init(_ inChannels: Int, _ outChannels: Int, downsample: Bool) {
+        _block.wrappedValue = (0 ..< 2).map { LTXAudioResBlock($0 == 0 ? inChannels : outChannels, outChannels) }
+        _downsample.wrappedValue = downsample ? LTXAudioDownsample(channels: outChannels) : nil
+        super.init()
+    }
+
+    func callAsFunction(_ x: MLXArray) -> MLXArray {
+        var x = x
+        for resBlock in block { x = resBlock(x) }
+        return downsample.map { $0(x) } ?? x
+    }
+}
+
+/// `AudioVAEEncoder`: stereo mel [B, 2, T', 64] → normalized latent [B, 8, T, 16], the mean half
+/// of its sixteen output channels (the other eight are the log-variance, unused).
+final class LTXAudioEncoder: Module {
+    @ModuleInfo(key: "conv_in") var convIn: LTXAudioConv2d
+    @ModuleInfo(key: "down") var down: [LTXAudioDownBlock]
+    @ModuleInfo(key: "mid") var mid: LTXAudioMidBlock
+    @ModuleInfo(key: "conv_out") var convOut: LTXAudioConv2d
+    @ModuleInfo(key: "per_channel_statistics") var statistics: LTXEncoderStatistics
+
+    override init() {
+        _convIn.wrappedValue = LTXAudioConv2d(2, 128, kernel: 3, padding: 1, causal: true)
+        _down.wrappedValue = [
+            LTXAudioDownBlock(128, 128, downsample: true),
+            LTXAudioDownBlock(128, 256, downsample: true),
+            LTXAudioDownBlock(256, 512, downsample: false),
+        ]
+        _mid.wrappedValue = LTXAudioMidBlock(channels: 512)
+        _convOut.wrappedValue = LTXAudioConv2d(512, 16, kernel: 3, padding: 1, causal: true)
+        _statistics.wrappedValue = LTXEncoderStatistics(channels: 128)
+        super.init()
+    }
+
+    func encode(_ mel: MLXArray) -> MLXArray {
+        var x = convIn(mel.transposed(0, 2, 3, 1))
+        for block in down { x = block(x) }
+        x = convOut(silu(audioPixelNorm(mid(x))))
+        let (b, t) = (x.dim(0), x.dim(1))
+        let mean = x[0..., 0..., 0..., 0 ..< 8].transposed(0, 1, 3, 2).reshaped([b, t, 128])
+        let normalized = (mean - statistics.meanOfMeans) / (statistics.stdOfMeans + Float(1e-8))
+        return normalized.reshaped([b, t, 8, 16]).transposed(0, 2, 1, 3)
+    }
+
+    /// `audio_vae.encoder.*` plus the root statistics, remapped.
+    static func weights(_ tensors: [String: MLXArray]) -> [String: MLXArray] {
+        var weights = stripping("audio_vae.encoder.", from: tensors)
+        for (key, value) in stripping("audio_vae.", from: tensors) where key.hasPrefix("per_channel_statistics.") {
+            weights[key] = value
+        }
+        return remappingStatistics(weights)
+    }
+}
+
+/// `AudioProcessor.waveform_to_mel` at 16 kHz, as torchaudio's `MelSpectrogram` (Slaney scale and
+/// norm, centred with reflected edges, magnitudes): a periodic Hann window of 1024 every 160
+/// samples, 64 mel bands, log.
+enum LTXAudioMel {
+    static let rate = 16000
+    static let fft = 1024
+    static let hop = 160
+    static let bands = 64
+
+    /// Waveform [C, S] (S > 512) → mel [1, C, S / 160 + 1, 64], float32.
+    static func mel(_ waveform: MLXArray) -> MLXArray {
+        let signal = waveform.asType(.float32)
+        let samples = signal.dim(1)
+        let pad = fft / 2
+        let left = MLXArray((0 ..< pad).map { Int32(pad - $0) })
+        let right = MLXArray((0 ..< pad).map { Int32(samples - 2 - $0) })
+        let padded = concatenated([take(signal, left, axis: 1), signal, take(signal, right, axis: 1)], axis: 1)
+        let count = (samples + 2 * pad - fft) / hop + 1
+        let indices = MLXArray(Int32(0) ..< Int32(fft)).expandedDimensions(axis: 0)
+            + (MLXArray(Int32(0) ..< Int32(count)) * Int32(hop)).expandedDimensions(axis: 1)
+        let frames = take(padded, indices, axis: 1) * window()
+        let magnitude = abs(rfft(frames, axis: -1))
+        let mel = matmul(magnitude, filterBank().transposed())
+        return log(maximum(mel, MLXArray(Float(1e-5)))).expandedDimensions(axis: 0)
+    }
+
+    /// `np.hanning(n_fft + 1)[:-1]`.
+    static func window() -> MLXArray {
+        MLXArray((0 ..< fft).map { Float(0.5 - 0.5 * cos(2 * Double.pi * Double($0) / Double(fft))) })
+    }
+
+    /// The Slaney mel filter bank with area normalization, [64, 513].
+    static func filterBank() -> MLXArray {
+        func toMel(_ f: Double) -> Double { f < 1000 ? 3 * f / 200 : 15 + 27 * Foundation.log(f / 1000) / Foundation.log(6.4) }
+        func toHz(_ m: Double) -> Double { m < 15 ? 200 * m / 3 : 1000 * Foundation.exp((m - 15) * Foundation.log(6.4) / 27) }
+        let bins = fft / 2 + 1
+        let top = toMel(Double(rate) / 2)
+        let hz = (0 ..< bands + 2).map { toHz(top * Double($0) / Double(bands + 1)) }
+        let frequencies = (0 ..< bins).map { Double(rate) / 2 * Double($0) / Double(bins - 1) }
+        var bank = [Float](repeating: 0, count: bands * bins)
+        for band in 0 ..< bands {
+            let (lower, center, upper) = (hz[band], hz[band + 1], hz[band + 2])
+            let norm = 2 / (upper - lower)
+            for (bin, f) in frequencies.enumerated() {
+                var value = 0.0
+                if center > lower, f <= center { value += max(0, (f - lower) / (center - lower)) }
+                if upper > center, f > center { value += max(0, (upper - f) / (upper - center)) }
+                bank[band * bins + bin] = Float(value * norm)
+            }
+        }
+        return MLXArray(bank, [bands, bins])
+    }
+}
+
 // MARK: - Vocoder
 
 /// `SnakeBeta`: x + sin²(αx)/β with α and β stored as logarithms.

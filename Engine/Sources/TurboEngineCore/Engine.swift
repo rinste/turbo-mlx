@@ -4,7 +4,7 @@ import MLX
 /// The worker behind the JSON protocol: keeps one model loaded, generates images with phases,
 /// progress and timings, and answers `load`, `cancel` and `unload` like `turbo_worker.py`.
 public final class Engine {
-    public static let version = "0.4"
+    public static let version = "0.5"
     public static let mlxSwiftVersion = "0.32.3"
     /// Families this engine implements, as the app names them.
     public static var families: [String] { FamilyLoader.families }
@@ -143,6 +143,11 @@ public final class Engine {
                 request.quality = params.quality ?? false
                 request.lastImagePath = params.lastImage
                 request.keyframes = params.keyframes ?? []
+                request.referenceVideo = params.referenceVideo
+                request.secondPass = params.secondPass ?? "none"
+                request.retake = params.retake
+                request.extend = params.extend
+                request.speed = params.speed
                 try generateVideo(video, request: request, id: id, spec: spec, params: params, started: started)
                 return
             }
@@ -230,6 +235,11 @@ public final class Engine {
         // A length left to the model is settled now that the prompt is encoded, and reported with
         // the first step so the app can plan the clip it will get.
         var request = request
+        // A run on a clip plays at the clip's frame rate unless asked otherwise.
+        if let clip = request.referenceVideo?.path ?? request.retake?.path ?? request.extend?.path {
+            request.autoDuration = false
+            if request.fps == nil { request.fps = try LTXVideoSource(path: clip).fps }
+        }
         let asked = request.frames
         request.frames = try model.resolvedFrames(request)
         request.autoDuration = false
@@ -275,7 +285,8 @@ public final class Engine {
 
         emitter.emit("phase", ["id": id, "phase": "encoding_video"])
         guard let writer, let clip else { throw VideoOutput.OutputError.cannotWrite("no frames were decoded") }
-        let inputs = params.imagePaths + request.keyframes.map(\.path) + (params.lastImage.map { [$0] } ?? [])
+        let clips = [request.referenceVideo?.path, request.retake?.path, request.extend?.path].compactMap { $0 }
+        let inputs = params.imagePaths + request.keyframes.map(\.path) + (params.lastImage.map { [$0] } ?? []) + clips
         let source = Provenance.sourceType(inputs: inputs.map { URL(fileURLWithPath: $0) })
         do {
             try writer.finish()

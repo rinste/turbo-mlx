@@ -33,6 +33,22 @@ on the distilled transformer (the reference's own low-memory path, which `verify
 records the schedule, both prompts' contexts, every step's input and its four passes (the prompt,
 the negative prompt, STG's perturbed self-attention, the isolated modalities) with what the
 guiders made of them, both stages' outputs and the latents the decoders get.
+
+With --ic <fixture>/ic --reference-video clip.mp4, an IC-LoRA run instead (`ICLoraPipeline`, no LoRA:
+its reference conditioning alone, which is what the port adds): in one pass at the size asked
+(--ic-passes none, `single_stage`, the default) or in two (plain). It records the clip's frames as
+ffmpeg decodes them, the reference's pixels, tokens and positions, every stage's state before its
+loop and after it, and every pass's inputs and velocities. Make the clip the shape of the size asked
+(nothing cut): the port pads where the reference crops.
+
+With --retake <fixture>/retake --source-video clip.mp4 --retake-window 1 2, a distilled retake instead
+(`RetakePipeline(distilled=True)`): latent frames [1, 2) of the clip made again at its own size. With
+--extend <fixture>/extend --source-video clip.mp4 --extend-frames 2, a distilled extension
+(`ExtendDistilledPipeline`): two latent frames (16 pixel frames) appended; the clip needs at least 25
+frames, 8k + 1 of them (the reference drops the rest from its end, the port from its start) and
+sides that are multiples of 64. Both record the clip's pixels and latents as the reference encodes
+them, its sound (the waveform at 16 kHz, the mel, the audio latent), every stage's states before
+its loop and after it, every pass's inputs and velocities, the ancestral draws, and the result.
 """
 
 from __future__ import annotations
@@ -292,6 +308,307 @@ def quality_references(args) -> None:
     print(f"quality references written to {out} ({len(found)} tensors, {calls['count'] // 2} guided steps)")
 
 
+def ic_references(args) -> None:
+    """An IC-LoRA run's references (see the module's docstring)."""
+    import numpy as np
+
+    import ltx_pipelines_mlx.ic_lora as ic_lora
+    import ltx_pipelines_mlx.iclora_utils as iclora_utils
+    from ltx_core_mlx.conditioning.types.reference_video_cond import VideoConditionByReferenceLatent
+
+    out = Path(args.ic)
+    out.mkdir(parents=True, exist_ok=True)
+    found: dict[str, mx.array] = {}
+
+    def keep(name, value):
+        if value is not None and name not in found:
+            mx.eval(value)
+            found[name] = value
+
+    decode = iclora_utils.decode_video_by_frame
+    preprocess = iclora_utils.video_preprocess
+    reads = {"count": 0}
+
+    def decode_hook(path, starting_frame=0, frame_cap=None):
+        frames = list(decode(path, starting_frame=starting_frame, frame_cap=frame_cap))
+        keep(f"pass{reads['count'] + 1}_clip_frames", mx.array(np.stack(frames)))
+        return iter(frames)
+
+    def preprocess_hook(frames, height, width):
+        pixels = preprocess(frames, height, width)
+        reads["count"] += 1
+        keep(f"pass{reads['count']}_reference_pixels", pixels)
+        return pixels
+
+    iclora_utils.decode_video_by_frame = decode_hook
+    iclora_utils.video_preprocess = preprocess_hook
+
+    reference_init = VideoConditionByReferenceLatent.__init__
+    references = {"count": 0}
+
+    def reference_hook(self, reference_latent, reference_positions=None, downscale_factor=1, strength=1.0):
+        references["count"] += 1
+        keep(f"pass{references['count']}_reference_tokens", reference_latent)
+        keep(f"pass{references['count']}_reference_positions", reference_positions)
+        reference_init(self, reference_latent, reference_positions, downscale_factor, strength)
+
+    VideoConditionByReferenceLatent.__init__ = reference_hook
+
+    model_call = transformer_model.LTXModel.__call__
+    passes = {"count": 0}
+
+    def model_hook(self, video_latent, audio_latent, timestep, **kwargs):
+        video_v, audio_v = model_call(self, video_latent, audio_latent, timestep, **kwargs)
+        index = passes["count"]
+        passes["count"] += 1
+        keep(f"step{index}_video_in", video_latent)
+        keep(f"step{index}_audio_in", audio_latent)
+        keep(f"step{index}_sigma", timestep)
+        keep(f"step{index}_video_timesteps", kwargs.get("video_timesteps"))
+        keep(f"step{index}_video_velocity", video_v)
+        keep(f"step{index}_audio_velocity", audio_v)
+        keep(f"step{index}_video_positions", kwargs.get("video_positions"))
+        keep(f"step{index}_audio_positions", kwargs.get("audio_positions"))
+        keep(f"step{index}_video_keyframes_mask", kwargs.get("video_keyframes_mask"))
+        return video_v, audio_v
+
+    transformer_model.LTXModel.__call__ = model_hook
+
+    loop = ic_lora.denoise_loop
+    loops = {"count": 0}
+
+    def loop_hook(**kwargs):
+        loops["count"] += 1
+        stage = loops["count"]
+        video_state, audio_state = kwargs["video_state"], kwargs["audio_state"]
+        keep(f"stage{stage}_video_init", video_state.latent)
+        keep(f"stage{stage}_video_clean", video_state.clean_latent)
+        keep(f"stage{stage}_video_mask", video_state.denoise_mask)
+        keep(f"stage{stage}_audio_init", audio_state.latent)
+        found[f"stage{stage}_sigmas"] = mx.array(kwargs["sigmas"], dtype=mx.float32)
+        output = loop(**kwargs)
+        keep(f"stage{stage}_video_out", output.video_latent)
+        keep(f"stage{stage}_audio_out", output.audio_latent)
+        return output
+
+    ic_lora.denoise_loop = loop_hook
+
+    pipe = ic_lora.ICLoraPipeline(model_dir=args.pack, gemma_model_id=args.gemma, low_memory=True)
+    encode = pipe._encode_text
+
+    def encode_hook(prompt):
+        video, audio = encode(prompt)
+        keep("video_embeds", video)
+        keep("audio_embeds", audio)
+        return video, audio
+
+    pipe._encode_text = encode_hook
+    video_latent, audio_latent = pipe.generate(
+        args.prompt, [(args.reference_video, args.ic_strength)], height=args.height, width=args.width,
+        num_frames=args.frames, frame_rate=args.fps, seed=args.seed, single_stage=args.ic_passes == "none",
+    )
+    keep("video_latent", video_latent)
+    keep("audio_latent", audio_latent)
+    mx.save_safetensors(str(out / "references.safetensors"), found)
+    (out / "ic.json").write_text(json.dumps({
+        "clip": str(Path(args.reference_video).resolve()),
+        "strength": args.ic_strength,
+        "passes": args.ic_passes,
+        "width": args.width,
+        "height": args.height,
+        "frames": args.frames,
+        "fps": args.fps,
+        "seed": args.seed,
+        "prompt": args.prompt,
+        "ltx_2_mlx": importlib.metadata.version("ltx-pipelines-mlx"),
+    }, indent=2))
+    print(f"IC references written to {out} ({len(found)} tensors, {passes['count']} passes)")
+    for name, value in sorted(found.items()):
+        print(f"  {name:32} {str(value.dtype):16} {tuple(value.shape)}")
+
+
+def edit_references(args) -> None:
+    """A retake's or an extension's references (see the module's docstring)."""
+    import ltx_pipelines_mlx.extend_distilled as extend_distilled
+    import ltx_pipelines_mlx.retake as retake
+    from ltx_core_mlx.model.audio_vae import AudioProcessor
+
+    out = Path(args.retake or args.extend)
+    out.mkdir(parents=True, exist_ok=True)
+    found: dict[str, mx.array] = {}
+
+    def keep(name, value):
+        if value is not None and name not in found:
+            mx.eval(value)
+            found[name] = value
+
+    # The clip's pixels and latents, in the order the pipeline encodes them (an extension: full
+    # size, then half).
+    module = extend_distilled if args.extend else retake
+    load_frames = module.load_video_frames
+    encode_video = module.encode_video_tensor
+    encodes = {"frames": 0, "latents": 0}
+
+    def frames_hook(video_path, height, width, num_frames):
+        pixels = load_frames(video_path, height, width, num_frames)
+        encodes["frames"] += 1
+        keep(f"source{encodes['frames']}_pixels", pixels)
+        return pixels
+
+    def encode_video_hook(encoder, video_tensor):
+        latent = encode_video(encoder, video_tensor)
+        encodes["latents"] += 1
+        keep(f"source{encodes['latents']}_latent", latent)
+        return latent
+
+    module.load_video_frames = frames_hook
+    module.encode_video_tensor = encode_video_hook
+
+    # The sound: `encode_source_audio_latent` lives in retake for both.
+    load_audio = retake.load_audio
+
+    def audio_hook(path, target_sample_rate=16000, start_time=0.0, max_duration=None, mono=False):
+        data = load_audio(path, target_sample_rate=target_sample_rate, start_time=start_time, max_duration=max_duration, mono=mono)
+        if data is not None:
+            keep("waveform", data.waveform)
+        return data
+
+    retake.load_audio = audio_hook
+    to_mel = AudioProcessor.waveform_to_mel
+
+    def mel_hook(self, waveform):
+        mel = to_mel(self, waveform)
+        keep("mel", mel)
+        return mel
+
+    AudioProcessor.waveform_to_mel = mel_hook
+    encode_audio = retake.encode_audio
+
+    def encode_audio_hook(waveform, sample_rate, encoder, processor=None):
+        latent = encode_audio(waveform, sample_rate, encoder, processor)
+        keep("sound_latent", latent)
+        return latent
+
+    retake.encode_audio = encode_audio_hook
+
+    model_call = transformer_model.LTXModel.__call__
+    passes = {"count": 0}
+
+    def model_hook(self, video_latent, audio_latent, timestep, **kwargs):
+        video_v, audio_v = model_call(self, video_latent, audio_latent, timestep, **kwargs)
+        index = passes["count"]
+        passes["count"] += 1
+        keep(f"step{index}_video_in", video_latent)
+        keep(f"step{index}_audio_in", audio_latent)
+        keep(f"step{index}_sigma", timestep)
+        keep(f"step{index}_video_timesteps", kwargs.get("video_timesteps"))
+        keep(f"step{index}_audio_timesteps", kwargs.get("audio_timesteps"))
+        keep(f"step{index}_video_velocity", video_v)
+        keep(f"step{index}_audio_velocity", audio_v)
+        keep(f"step{index}_video_positions", kwargs.get("video_positions"))
+        keep(f"step{index}_audio_positions", kwargs.get("audio_positions"))
+        keep(f"step{index}_video_keyframes_mask", kwargs.get("video_keyframes_mask"))
+        return video_v, audio_v
+
+    transformer_model.LTXModel.__call__ = model_hook
+
+    loops = {"count": 0}
+
+    def loop_hook(loop):
+        def hook(**kwargs):
+            loops["count"] += 1
+            stage = loops["count"]
+            video_state, audio_state = kwargs["video_state"], kwargs["audio_state"]
+            keep(f"stage{stage}_video_init", video_state.latent)
+            keep(f"stage{stage}_video_clean", video_state.clean_latent)
+            keep(f"stage{stage}_video_mask", video_state.denoise_mask)
+            keep(f"stage{stage}_video_keyframes_mask", getattr(video_state, "keyframes_mask", None))
+            keep(f"stage{stage}_audio_init", audio_state.latent)
+            keep(f"stage{stage}_audio_clean", audio_state.clean_latent)
+            keep(f"stage{stage}_audio_mask", audio_state.denoise_mask)
+            found[f"stage{stage}_sigmas"] = mx.array(kwargs["sigmas"], dtype=mx.float32)
+            if "noise_seed" in kwargs:
+                found[f"stage{stage}_noise_seed"] = mx.array(kwargs["noise_seed"])
+            output = loop(**kwargs)
+            keep(f"stage{stage}_video_out", output.video_latent)
+            keep(f"stage{stage}_audio_out", output.audio_latent)
+            return output
+        return hook
+
+    retake.denoise_loop = loop_hook(retake.denoise_loop)
+    distilled.denoise_loop = loop_hook(distilled.denoise_loop)
+    distilled.euler_ancestral_denoising_loop = loop_hook(distilled.euler_ancestral_denoising_loop)
+
+    ancestral_step = diffusion_steps.EulerAncestralDiffusionStep.step
+    draws: dict[int, int] = {}
+
+    def ancestral_hook(self, sample, denoised_sample, sigmas, step_index, noise=None):
+        if noise is not None:
+            stage = loops["count"]
+            index = draws.get(stage, 0)
+            keep(f"stage{stage}_ancestral_noise_{index}", noise)
+            draws[stage] = index + 1
+        return ancestral_step(self, sample, denoised_sample, sigmas, step_index, noise=noise)
+
+    diffusion_steps.EulerAncestralDiffusionStep.step = ancestral_hook
+
+    if args.extend:
+        pipe = extend_distilled.ExtendDistilledPipeline(model_dir=args.pack, gemma_model_id=args.gemma, low_memory=True)
+        upsample = pipe._upsample_latent
+
+        def upsample_hook(video_half, upsampler=None):
+            keep("upsample_in", video_half)
+            result = upsample(video_half, upsampler)
+            keep("upsample_out", result)
+            return result
+
+        pipe._upsample_latent = upsample_hook
+        encode = pipe.prompt_encoder.encode
+
+        def encode_hook(prompt):
+            video, audio = encode(prompt)
+            keep("video_embeds", video)
+            keep("audio_embeds", audio)
+            return video, audio
+
+        pipe.prompt_encoder.encode = encode_hook
+        video_latent, audio_latent = pipe.extend_from_video(
+            args.prompt, args.source_video, args.extend_frames, seed=args.seed,
+        )
+        settings = {"extend_frames": args.extend_frames}
+    else:
+        pipe = retake.RetakePipeline(model_dir=args.pack, gemma_model_id=args.gemma, low_memory=True, distilled=True)
+        encode = pipe._encode_prompts
+
+        def encode_hook(*prompts):
+            encoded = encode(*prompts)
+            keep("video_embeds", encoded[0][0])
+            keep("audio_embeds", encoded[0][1])
+            return encoded
+
+        pipe._encode_prompts = encode_hook
+        start, end = args.retake_window
+        video_latent, audio_latent = pipe.retake_from_video(
+            args.prompt, args.source_video, start, end, seed=args.seed, num_steps=8,
+        )
+        settings = {"window": [start, end]}
+    keep("video_latent", video_latent)
+    keep("audio_latent", audio_latent)
+    mx.save_safetensors(str(out / "references.safetensors"), found)
+    (out / "edit.json").write_text(json.dumps({
+        "mode": "extend" if args.extend else "retake",
+        "clip": str(Path(args.source_video).resolve()),
+        **settings,
+        "fps": pipe.source_frame_rate,
+        "seed": args.seed,
+        "prompt": args.prompt,
+        "ltx_2_mlx": importlib.metadata.version("ltx-pipelines-mlx"),
+    }, indent=2))
+    print(f"{'extend' if args.extend else 'retake'} references written to {out} ({len(found)} tensors, {passes['count']} passes)")
+    for name, value in sorted(found.items()):
+        print(f"  {name:32} {str(value.dtype):16} {tuple(value.shape)}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("pack")
@@ -311,9 +628,26 @@ def main() -> None:
     parser.add_argument("--lora", help="write LoRA references to this folder and stop after the first pass")
     parser.add_argument("--quality", help="write the full pipeline's references to this folder instead")
     parser.add_argument("--quality-steps", type=int, default=4, help="the full pipeline's guided steps (default 4)")
+    parser.add_argument("--ic", help="write an IC-LoRA run's references (on --reference-video) to this folder instead")
+    parser.add_argument("--reference-video", help="the clip the IC run reads")
+    parser.add_argument("--ic-strength", type=float, default=1.0)
+    parser.add_argument("--ic-passes", default="none", choices=["none", "plain"],
+                        help="none: one pass at full size (--single-stage); plain: the two-stage pipeline")
+    parser.add_argument("--retake", help="write a distilled retake's references (on --source-video) to this folder instead")
+    parser.add_argument("--retake-window", type=int, nargs=2, default=[1, 2], metavar=("START", "END"),
+                        help="the latent frames made again, [START, END)")
+    parser.add_argument("--extend", help="write a distilled extension's references (on --source-video) to this folder instead")
+    parser.add_argument("--extend-frames", type=int, default=2, help="the latent frames appended (8 pixel frames each)")
+    parser.add_argument("--source-video", help="the clip a retake or an extension works on")
     args = parser.parse_args()
+    if args.retake or args.extend:
+        edit_references(args)
+        return
     if args.quality:
         quality_references(args)
+        return
+    if args.ic:
+        ic_references(args)
         return
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
