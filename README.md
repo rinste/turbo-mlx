@@ -70,6 +70,20 @@ models want more, see the table) and room on the disk for the models you pick.
   applies (1 as trained), and its *trigger word*, when the file names one, goes into the prompt
   with a click. A LoRA made for another model (FLUX.1, Stable Diffusion) is turned away with a
   word on why.
+- **LM Studio writes the prompt.** With [LM Studio](https://lmstudio.ai) and its server running,
+  *Write*, next to *Prompt*, turns what the blocks say, in any language, into a full English
+  prompt for the model chosen, word by word; ⌘Z brings your blocks back. Its menu picks which
+  of LM Studio's models writes; one that sees pictures also looks at the reference image.
+- **Draw Things makes the image.** With the API Server of [Draw Things](https://drawthings.ai)
+  on, it appears in the model picker: the prompt, the size, the seed, the reference image (with
+  a *Strength*) and, when set, the steps go from here, the model and its other settings are
+  those chosen in Draw Things, and the image lands in the history. Over gRPC, with Enable Model
+  Browsing on, each of its models can be picked here and each step shows as it goes. When it
+  runs on this Mac and the Mac has less than 64 GB, the app first frees the memory its own
+  model holds.
+- **Settings → Apps** shows whether LM Studio and Draw Things answer, and sets their addresses
+  (another Mac of the network works too), LM Studio's API token and Draw Things' shared secret,
+  kept in the keychain.
 - **Model and Generate**, at the bottom. The model picker groups upscale, image and video models
   and shows how much memory each one needs; an icon marks the ones that take a picture, a small
   arrow the ones not downloaded yet. The big button tells how long the next generation should
@@ -191,7 +205,9 @@ M2 is slower. The estimate on the *Generate* button learns from your own Mac aft
 ## Privacy and updates
 
 Prompts, images and videos never leave the Mac. Besides downloading the models from Hugging
-Face, the app only asks GitHub whether a newer version is out.
+Face, the app only asks GitHub whether a newer version is out. LM Studio and Draw Things are
+asked on this Mac, unless Settings → Apps gives the address of another computer: then the prompt
+and the reference image go to it.
 
 New versions install themselves: once a day the app looks for one and, when you agree, downloads
 it, checks its signature and restarts with it. Settings → About can let it do so without asking,

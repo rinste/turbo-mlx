@@ -69,6 +69,11 @@ let ported: [(name: String, url: String, use: String)] = [
     ("tokenizers", "https://github.com/huggingface/tokenizers", "the tokenizer, which follows its BPE"),
 ]
 
+// The app's own code written after other projects' code: Engine/Licenses/<name>.txt too.
+let appPorted: [(name: String, url: String, use: String)] = [
+    ("fpzip", "https://github.com/LLNL/fpzip", "reading Draw Things' pictures when it packs them"),
+]
+
 /// The packages a Package.resolved pins, with their licenses in `checkouts`.
 func resolvedPackages(resolvedAt path: String, checkouts: String, hint: String) -> [Component] {
     guard let data = FileManager.default.contents(atPath: path),
@@ -119,6 +124,10 @@ var text = """
 for project in ported {
     text += "  \(project.name): \(project.use)\n    \(project.url)\n"
 }
+text += "\nThe app's own Swift code follows:\n\n"
+for project in appPorted {
+    text += "  \(project.name): \(project.use)\n    \(project.url)\n"
+}
 // Data rather than code: the engine's resource bundle carries SeedVR2's text embedding, which is
 // under the Apache License (listed with the packages that use it below).
 text += """
@@ -140,7 +149,7 @@ var apacheUsers: [String] = []
 var notices: [(String, String)] = []
 var sections: [(String, String)] = []
 
-for project in ported {
+for project in ported + appPorted {
     let license = read("Engine/Licenses/\(project.name).txt")
     if isApache(license) {
         // Written out once below with the packages under it.

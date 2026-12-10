@@ -16,6 +16,8 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
     case idol
     case minimaxMusic3 = "minimax-music3"
     case mossSoundEffect = "moss-soundeffect"
+    /// Not the engine's: Draw Things makes the image, through its API server (`DrawThingsRun`).
+    case drawThings = "drawthings"
 
     var displayName: String {
         switch self {
@@ -34,8 +36,12 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
         // The licence asks for this name, as written, wherever a product shows the model.
         case .minimaxMusic3: "MiniMax-Music3"
         case .mossSoundEffect: "MOSS-SoundEffect"
+        case .drawThings: "Draw Things"
         }
     }
+
+    /// Run by the app's own engine; Draw Things' models run in Draw Things.
+    var runsInEngine: Bool { self != .drawThings }
 
     /// Whether the model outputs RGBA, so a transparent background can be kept.
     var producesAlpha: Bool { self == .ming }
@@ -52,13 +58,16 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
     var picksDuration: Bool { self == .ltx25 }
 
     /// The sides of an image are multiples of this: 16 for most (a DiT's 2 × 2 patches of 8-pixel
-    /// latents), 32 for SenseNova, whose tokens are 32 × 32 pixels; a clip's, 64 (`videoSize`).
-    var sizeMultiple: Int { self == .senseNova ? 32 : 16 }
+    /// latents), 32 for SenseNova, whose tokens are 32 × 32 pixels; a clip's, 64 (`videoSize`), and Draw
+    /// Things', which sizes its pictures so.
+    var sizeMultiple: Int { self == .senseNova ? 32 : self == .drawThings ? 64 : 16 }
 
     /// A reference image: the first frame of a clip (LTX-2), the picture an image is edited from
     /// as the prompt says (FLUX.2 Klein, FLUX 3, Qwen-Image Edit, SenseNova), the picture an upscaler enlarges.
+    /// Draw Things makes its image from one too (image to image, by the Strength).
     var takesReferenceImage: Bool {
         isLTX || self == .flux2Klein || self == .flux3Klein || self == .qwenImageEdit || self == .senseNova || isUpscaler || self == .idol
+            || self == .drawThings
     }
 
     /// A second image, the frame a clip ends on (LTX), with or without the first.
@@ -82,7 +91,7 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
     var takesLoRAs: Bool {
         switch self {
         case .zImageTurbo, .flux2Klein, .flux3Klein, .qwenImage, .qwenImageEdit, .ltx2, .ltx25: true
-        case .ming, .mossImage, .senseNova, .seedVR2, .idol, .minimaxMusic3, .mossSoundEffect: false
+        case .ming, .mossImage, .senseNova, .seedVR2, .idol, .minimaxMusic3, .mossSoundEffect, .drawThings: false
         }
     }
 
@@ -91,7 +100,7 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
     var qualityFiles: [String] { isLTX ? ["transformer-dev.safetensors"] : [] }
 
     /// The families that can show the image as it forms: image models, with steps to show it at.
-    var showsPreview: Bool { media == .image && !isUpscaler }
+    var showsPreview: Bool { media == .image && !isUpscaler && runsInEngine }
 
     /// Checkpoint sub-folders that must hold complete safetensors shards (SenseNova's MLX packs keep
     /// theirs, and the index naming them, at the top).
@@ -102,7 +111,7 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
         case .senseNova, .minimaxMusic3: ["."]
         // The MLX pack: Qwen3's shards as OpenMOSS ships them, the DiT and the VAE converted in `mlx/`.
         case .mossSoundEffect: ["text_encoder"]
-        case .ltx2, .ltx25, .seedVR2, .idol: []
+        case .ltx2, .ltx25, .seedVR2, .idol, .drawThings: []
         }
     }
 
@@ -139,6 +148,7 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
         case .seedVR2: nil // no prompt: the engine has the fixed text embedding
         case .idol: nil // no prompt
         case .minimaxMusic3, .mossSoundEffect: "tokenizer/tokenizer.json"
+        case .drawThings: nil
         }
     }
 
@@ -192,6 +202,7 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
         case .mossSoundEffect:
             return weights + ["README.md", "model_index.json", "mlx/*.safetensors", "transformer/config.json", "vae/config.json",
                               "scheduler/*.json", "tokenizer/*"]
+        case .drawThings: return []
         }
     }
 
@@ -225,6 +236,8 @@ nonisolated struct ModelDescriptor: Identifiable, Hashable, Codable, Sendable {
     nonisolated enum Source: Hashable, Codable, Sendable {
         case huggingFace(repo: String)
         case local(path: String)
+        /// One of Draw Things' models, by its id here (`DrawThings.modelId`, `drawthings:<file>`).
+        case drawThings(id: String)
     }
 
     var name: String
@@ -253,6 +266,7 @@ nonisolated struct ModelDescriptor: Identifiable, Hashable, Codable, Sendable {
         switch source {
         case .huggingFace(let repo): repo
         case .local(let path): path
+        case .drawThings(let id): id
         }
     }
 
@@ -292,7 +306,8 @@ nonisolated struct ModelDescriptor: Identifiable, Hashable, Codable, Sendable {
         case .ming, .mossImage, .qwenImage, .qwenImageEdit, .idol, .mossSoundEffect: true
         // The catalog's SenseNova packs are the 8-step distillation, which runs without guidance.
         // MiniMax-Music3's guidance (1.5 for its language models, 1.7 for the flow) is the reference's own, fixed.
-        case .zImageTurbo, .senseNova, .ltx2, .ltx25, .seedVR2, .minimaxMusic3: false
+        // Draw Things guides as set there (HTTP), or as the model is usually run (gRPC).
+        case .zImageTurbo, .senseNova, .ltx2, .ltx25, .seedVR2, .minimaxMusic3, .drawThings: false
         case .flux2Klein, .flux3Klein: isKleinBase
         }
     }
@@ -301,7 +316,7 @@ nonisolated struct ModelDescriptor: Identifiable, Hashable, Codable, Sendable {
     /// its editor, MOSS-Image and FLUX.2 Klein base. Ming's unconditional pass zeroes the prompt instead, so
     /// there is no text to give it; FLUX 3 Base's is the empty prompt, as BFL's pipeline has it.
     var supportsNegativePrompt: Bool {
-        supportsGuidance && family != .ming && family != .flux3Klein && family != .idol
+        (supportsGuidance && family != .ming && family != .flux3Klein && family != .idol) || family == .drawThings
     }
 
     /// LTX-2: the steps of the first stage (three more refine the upscaled clip).
@@ -321,6 +336,8 @@ nonisolated struct ModelDescriptor: Identifiable, Hashable, Codable, Sendable {
         case .minimaxMusic3: 30
         // OpenMOSS's default, on the whole 30 s of latents whatever the length.
         case .mossSoundEffect: 100
+        // None: as set in Draw Things (HTTP), or the model's own number (gRPC).
+        case .drawThings: 0
         }
     }
 
@@ -357,6 +374,7 @@ nonisolated struct ModelDescriptor: Identifiable, Hashable, Codable, Sendable {
         // The reference's own limit is 30.
         case .minimaxMusic3: 8...30
         case .mossSoundEffect: 10...200
+        case .drawThings: 0...150
         }
     }
 }

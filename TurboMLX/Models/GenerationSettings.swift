@@ -159,6 +159,8 @@ nonisolated struct GenerationSettings: Codable, Equatable, Sendable {
     var songSeconds = 60.0
     /// A sound effect's length (the prompt describes the sound).
     var soundSeconds = 10.0
+    /// Draw Things: how far the reference image is changed, 0 to 1 (its Strength).
+    var strength = DrawThings.defaultStrength
     /// The LoRA chosen for each family that takes them (`ModelFamily.takesLoRAs`), by its raw
     /// value: a LoRA fits one family, so each keeps its own.
     var loras: [String: LoRAChoice] = [:]
@@ -234,8 +236,9 @@ nonisolated struct GenerationSettings: Codable, Equatable, Sendable {
     func negativePrompt(for model: ModelDescriptor) -> String? {
         let text = negativePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
-        // LTX's Quality mode always runs its sound's guidance, which the negative prompt steers too.
-        if fullPipeline(for: model) { return text }
+        // LTX's Quality mode always runs its sound's guidance, which the negative prompt steers too;
+        // Draw Things guides as it is set there.
+        if fullPipeline(for: model) || model.family == .drawThings { return text }
         return model.supportsNegativePrompt && guidance > 1 ? text : nil
     }
 
@@ -245,7 +248,8 @@ nonisolated struct GenerationSettings: Codable, Equatable, Sendable {
         case blocks, negativePrompt, aspect, resolution, usesCustomSize, customWidth, customHeight, steps, guidance,
              randomSeed, seed, batchCount, transparentBackground, lowMemory,
              videoResolution, videoSeconds, videoFrameRate, videoAutoDuration, referenceImage, lastFrameImage, upscale, softness,
-             halfPrecision, livePreview, loras, videoQuality, gaussians, objectMode, lyrics, instrumental, songSeconds, soundSeconds
+             halfPrecision, livePreview, loras, videoQuality, gaussians, objectMode, lyrics, instrumental, songSeconds, soundSeconds,
+             strength
     }
 
     /// Settings saved before the prompt had blocks kept a single string.
@@ -292,6 +296,7 @@ nonisolated struct GenerationSettings: Codable, Equatable, Sendable {
         instrumental = try values.decodeIfPresent(Bool.self, forKey: .instrumental) ?? instrumental
         songSeconds = try values.decodeIfPresent(Double.self, forKey: .songSeconds) ?? songSeconds
         soundSeconds = try values.decodeIfPresent(Double.self, forKey: .soundSeconds) ?? soundSeconds
+        strength = try values.decodeIfPresent(Double.self, forKey: .strength) ?? strength
     }
 
     /// Seeds for the next batch: consecutive from the fixed seed, or fresh random ones.
@@ -391,6 +396,8 @@ nonisolated struct GenerationRequest: Codable, Hashable, Sendable {
     /// request is saved without a size.
     var lyrics: String?
     var duration: Double?
+    /// Draw Things: how far the reference image was changed; nil without one, and for the other families.
+    var strength: Double?
 
     /// What to show for it: the prompt, for an upscale what it did ("Upscaled 2×"), for an object its detail.
     var caption: String {
@@ -407,7 +414,7 @@ nonisolated extension GenerationRequest {
     private enum CodingKeys: String, CodingKey {
         case prompt, blocks, negativePrompt, seed, size, steps, guidance, transparentBackground, lowMemory, frames, fps,
              autoDuration, referenceImage, lastFrameImage, upscale, softness, halfPrecision, loras, quality, numGaussians,
-             objectMode, lyrics, duration
+             objectMode, lyrics, duration, strength
     }
 
     init(from decoder: any Decoder) throws {
@@ -436,6 +443,7 @@ nonisolated extension GenerationRequest {
         objectMode = try values.decodeIfPresent(String.self, forKey: .objectMode)
         lyrics = try values.decodeIfPresent(String.self, forKey: .lyrics)
         duration = try values.decodeIfPresent(Double.self, forKey: .duration)
+        strength = try values.decodeIfPresent(Double.self, forKey: .strength)
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -463,6 +471,7 @@ nonisolated extension GenerationRequest {
         try values.encodeIfPresent(objectMode, forKey: .objectMode)
         try values.encodeIfPresent(lyrics, forKey: .lyrics)
         try values.encodeIfPresent(duration, forKey: .duration)
+        try values.encodeIfPresent(strength, forKey: .strength)
     }
 }
 

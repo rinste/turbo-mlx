@@ -17,6 +17,9 @@ nonisolated struct ModelLocator: Sendable {
             return Self.isComplete(url, family: model.family) ? url : nil
         case .huggingFace(let repo):
             return snapshot(of: repo, preferring: model.revision) { Self.isComplete($0, family: model.family) }
+        // Draw Things' models are in Draw Things.
+        case .drawThings:
+            return nil
         }
     }
 

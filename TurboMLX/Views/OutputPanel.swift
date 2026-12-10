@@ -436,9 +436,12 @@ private struct ItemInfoBar: View {
                                      help: "\(frames) frames at \(fps) fps")
                     }
                     if item.request.upscale == nil {
+                        let drawThings = LocalApp.drawThings.owns(item.modelID)
                         if item.request.referenceImage != nil {
                             MetadataChip(systemImage: "photo", text: "From an image",
-                                         help: item.kind == .video ? "The clip started from a reference image" : "Made from a reference image")
+                                         help: item.kind == .video ? "The clip started from a reference image"
+                                             : item.request.strength.map { "Made from a reference image, Strength \($0.formatted(.number.precision(.fractionLength(2))))" }
+                                             ?? "Made from a reference image")
                         }
                         if item.request.lastFrameImage != nil {
                             MetadataChip(systemImage: "photo", text: "To an image", help: "The clip ended on a reference image")
@@ -447,8 +450,11 @@ private struct ItemInfoBar: View {
                             MetadataChip(systemImage: "sparkles", text: "Quality",
                                          help: "The full model with guidance (CFG \(Format.guidance(item.request.guidance))) and a negative prompt")
                         }
-                        MetadataChip(systemImage: "stairs", text: "\(item.request.steps) steps")
-                        if item.kind != .video, item.kind != .audio || item.request.lyrics == nil {
+                        // Draw Things over HTTP, its steps left as set there: not known here.
+                        MetadataChip(systemImage: "stairs", text: item.request.steps > 0 ? "\(item.request.steps) steps" : "Default steps",
+                                     help: drawThings ? "Made in Draw Things" + (item.request.steps > 0 ? "" : ", with the steps set there") : nil)
+                        // Nor its guidance.
+                        if !drawThings, item.kind != .video, item.kind != .audio || item.request.lyrics == nil {
                             MetadataChip(systemImage: "dial.medium", text: "CFG \(Format.guidance(item.request.guidance))")
                         }
                     }

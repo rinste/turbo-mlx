@@ -1,11 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- The sealed build's keys beyond those Xcode generates from build settings: TurboMLX-Info.plist's
-     without Sparkle's, and the export compliance answer (the app only uses the system's HTTPS). -->
+     without Sparkle's, and the export compliance answer (the app only uses the system's HTTPS and TLS). -->
 <plist version="1.0">
 <dict>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Turbo MLX connects to LM Studio or Draw Things on another computer of your network when its address is set in Settings › Apps.</string>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>

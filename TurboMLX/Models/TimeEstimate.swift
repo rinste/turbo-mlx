@@ -182,6 +182,8 @@ enum TimeEstimate {
         // 100 guided steps on the 30 s of latents in 157–164 s whatever the length (0.8 s a pass); decoding 10 s in
         // 1.1 s, 30 s in 2.5 s; reading the prompt 0.1 s (2 November 2026).
         case .mossSoundEffect: Rates(denoise: 0.81, decode: 0.9, fixed: 0.3, load: 3)
+        // Not estimated: Draw Things' times depend on its own model and settings (the Generate button shows none).
+        case .drawThings: Rates(denoise: 0, decode: 0, fixed: 0, load: 0)
         }
     }
 

@@ -1,12 +1,15 @@
 import SwiftUI
 
 struct SettingsView: View {
+    @AppStorage(SettingsTab.key) private var tab = SettingsTab.engine
+
     var body: some View {
-        TabView {
-            Tab("Engine", systemImage: "cpu") { EngineSettings() }
-            Tab("Models", systemImage: "square.stack.3d.up") { ModelsSettings() }
-            Tab("History", systemImage: "clock.arrow.circlepath") { HistorySettings() }
-            Tab("About", systemImage: "info.circle") { AboutSettings() }
+        TabView(selection: $tab) {
+            Tab("Engine", systemImage: "cpu", value: SettingsTab.engine) { EngineSettings() }
+            Tab("Models", systemImage: "square.stack.3d.up", value: SettingsTab.models) { ModelsSettings() }
+            Tab("Apps", systemImage: "app.connected.to.app.below.fill", value: SettingsTab.apps) { AppsSettings() }
+            Tab("History", systemImage: "clock.arrow.circlepath", value: SettingsTab.history) { HistorySettings() }
+            Tab("About", systemImage: "info.circle", value: SettingsTab.about) { AboutSettings() }
         }
         .frame(width: 560, height: 440)
     }
@@ -288,7 +291,7 @@ private struct AboutSettings: View {
         Form {
             Section {
                 LabeledContent("Turbo MLX", value: Self.version)
-                Text("Generates images, and videos with sound, on your Mac’s GPU with MLX. Models download from Hugging Face and stay on your computer: prompts, images and videos never leave your Mac.")
+                Text("Generates images, and videos with sound, on your Mac’s GPU with MLX. Models download from Hugging Face and stay on your computer: prompts, images and videos never leave your Mac, unless Settings › Apps sends them to LM Studio or Draw Things on another computer.")
                     .foregroundStyle(.secondary)
                 LabeledContent("Source code") {
                     Link("MIT License · GitHub", destination: URL(string: "https://github.com/rinste/turbo-mlx")!)

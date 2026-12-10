@@ -35,7 +35,8 @@ struct ControlPanel: View {
                     let quality = app.settings.fullPipeline(for: model)
                     PromptSection(settings: $app.settings, focus: $focusedBlock)
                     if model.supportsNegativePrompt(quality: quality) {
-                        NegativePromptSection(settings: $app.settings, hasOwnDefault: quality)
+                        NegativePromptSection(settings: $app.settings, hasOwnDefault: quality,
+                                              guided: model.supportsGuidance(quality: quality))
                     }
                     FormatSection(settings: $app.settings, family: model.family)
                     if model.family.media == .video {
@@ -108,9 +109,10 @@ private struct ModelSelection: View {
                         section("3D") { $0.family.media == .model3D },
                         section("Music") { $0.family.isSong },
                         section("Sound Effects") { $0.family.media == .audio && !$0.family.isSong },
+                        drawThingsSection,
                     ].filter { !$0.entries.isEmpty },
                     selection: $app.selectedModelID,
-                    help: "A picture: the model also takes a reference image. Lines: it works from the prompt alone. A small arrow: not downloaded yet."
+                    help: "A picture: the model also takes a reference image. Lines: it works from the prompt alone. A small arrow: not downloaded yet. Draw Things’ models are grey while its API Server is off."
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 ResetButton()
@@ -149,6 +151,17 @@ private struct ModelSelection: View {
             )
         }
         return ModelPopUp.Section(title: title, entries: entries)
+    }
+
+    /// Draw Things' models, by the app's name: grey, without the arrow of a download, while its
+    /// server does not answer.
+    private var drawThingsSection: ModelPopUp.Section {
+        let reachable = LocalAppCatalog.shared.isReachable(.drawThings)
+        let entries = app.drawThingsModels.map { model in
+            ModelPopUp.Entry(id: model.id, name: model.name, badge: nil,
+                             icon: ModelIcon.image(takesPicture: true, installed: reachable, downloads: false), installed: reachable)
+        }
+        return ModelPopUp.Section(title: LocalApp.drawThings.title, entries: entries)
     }
 }
 
@@ -272,8 +285,9 @@ final class UpwardPopUpButton: NSPopUpButton {
 private enum ModelIcon {
     private static var cache: [String: NSImage] = [:]
 
-    static func image(takesPicture: Bool, installed: Bool) -> NSImage {
-        let key = "\(takesPicture)-\(installed)"
+    /// `downloads` false: a model of another app, grey while that app does not answer, with no arrow.
+    static func image(takesPicture: Bool, installed: Bool, downloads: Bool = true) -> NSImage {
+        let key = "\(takesPicture)-\(installed)-\(downloads)"
         if let cached = cache[key] { return cached }
         func symbol(_ name: String, size: CGFloat, weight: NSFont.Weight = .regular) -> NSImage {
             let configuration = NSImage.SymbolConfiguration(pointSize: size, weight: weight)
@@ -286,7 +300,10 @@ private enum ModelIcon {
         let image = NSImage(size: size, flipped: false) { rect in
             base.draw(in: NSRect(x: (slot - base.size.width) / 2, y: (rect.height - base.size.height) / 2,
                                  width: base.size.width, height: base.size.height))
-            if !installed {
+            if !installed, !downloads {
+                NSColor.secondaryLabelColor.set()
+                rect.fill(using: .sourceAtop)
+            } else if !installed {
                 // The arrow in the lower right corner, cut out of the symbol under it.
                 let corner = NSRect(x: rect.maxX - badge.size.width, y: 0, width: badge.size.width, height: badge.size.height)
                 NSGraphicsContext.current?.compositingOperation = .clear
@@ -301,7 +318,8 @@ private enum ModelIcon {
         }
         // A downloaded model's icon is a template, tinted by the menu like its own symbols.
         image.isTemplate = installed
-        image.accessibilityDescription = (takesPicture ? "Takes a reference image" : "Prompt only") + (installed ? "" : ", not downloaded")
+        image.accessibilityDescription = (takesPicture ? "Takes a reference image" : "Prompt only")
+            + (installed ? "" : downloads ? ", not downloaded" : ", not running")
         cache[key] = image
         return image
     }
@@ -355,7 +373,9 @@ private struct ModelStatusRow: View {
     let model: ModelDescriptor
 
     var body: some View {
-        if let progress = app.downloads.active[model.id] {
+        if !model.family.runsInEngine {
+            DrawThingsStatusRow(model: model)
+        } else if let progress = app.downloads.active[model.id] {
             DownloadProgressView(model: model, progress: progress)
         } else if app.isInstalled(model) {
             HStack(spacing: 8) {
@@ -393,6 +413,59 @@ private struct ModelStatusRow: View {
 
     private var footnote: String {
         [model.sizeBytes.map(Format.bytes), model.license].compactMap(\.self).joined(separator: " · ")
+    }
+}
+
+/// Whether Draw Things answers, by which protocol and where, and what to do when it does not.
+private struct DrawThingsStatusRow: View {
+    @Environment(\.openSettings) private var openSettings
+    let model: ModelDescriptor
+
+    var body: some View {
+        let apps = LocalAppCatalog.shared
+        let app = LocalApp.drawThings
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                switch apps.status[app] ?? .unknown {
+                case .reachable:
+                    Label("Draw Things is ready", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                case .unreachable:
+                    Label("Draw Things isn’t running", systemImage: "exclamationmark.circle.fill")
+                        .foregroundStyle(.orange)
+                case .unknown:
+                    Label("Looking for Draw Things…", systemImage: "circle.dotted")
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Settings…") { SettingsTab.open(.apps, with: openSettings) }
+                    .help("Draw Things’ address and what to turn on there: Settings › Apps")
+            }
+            .font(.callout)
+            if let note {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(4)
+            }
+        }
+    }
+
+    private var note: String? {
+        let apps = LocalAppCatalog.shared
+        let address = apps.address(of: .drawThings)
+        switch apps.status[.drawThings] ?? .unknown {
+        case .unreachable:
+            return "Turn on API Server in Draw Things’ settings (HTTP or gRPC), at \(address)."
+        case .unknown:
+            return nil
+        case .reachable where apps.drawThingsProtocol == .grpc:
+            if apps.drawThingsNeedsSecret { return "Its API Server asks for a shared secret: enter it in Settings › Apps." }
+            return "Over gRPC at \(address): each step shows as it goes, and Stop ends the generation."
+        case .reachable:
+            if model.id == DrawThings.modelId, apps.drawThingsModel == nil { return DrawThings.noModel }
+            return "Over HTTP at \(address), with the settings chosen in Draw Things. Its other protocol, gRPC, lists every model here."
+        }
     }
 }
 
@@ -459,12 +532,16 @@ private struct DownloadProgressView: View {
 
 private struct ModelMenu: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.openSettings) private var openSettings
     @Binding var showsAddModel: Bool
     @State private var modelToTrash: ModelDescriptor?
 
     var body: some View {
         Menu {
-            if let model = app.selectedModel {
+            if let model = app.selectedModel, !model.family.runsInEngine {
+                Button("Draw Things Settings…") { SettingsTab.open(.apps, with: openSettings) }
+                Divider()
+            } else if let model = app.selectedModel {
                 if let url = model.webURL {
                     Link("Open on Hugging Face", destination: url)
                 }
@@ -485,7 +562,10 @@ private struct ModelMenu: View {
                 Divider()
             }
             Button("Add Model…") { showsAddModel = true }
-            Button("Refresh Model Status") { app.refreshInstalled() }
+            Button("Refresh Model Status") {
+                app.refreshInstalled()
+                LocalAppCatalog.shared.refreshAll()
+            }
         } label: {
             Image(systemName: "ellipsis.circle")
         }
@@ -741,8 +821,11 @@ private struct PromptSection: View {
 
     private static let space = NamedCoordinateSpace.named("promptBlocks")
 
+    @Environment(AppModel.self) private var app
+
     var body: some View {
         let reordering = drag.flatMap { Reordering(of: settings.blocks, heights: heights, drag: $0) }
+        let writing = app.promptWriter.isWriting
         Section {
             // All the blocks in one row, so the dragged one can be drawn over the others.
             VStack(spacing: 0) {
@@ -771,13 +854,20 @@ private struct PromptSection: View {
                 }
             }
             .coordinateSpace(Self.space)
+            // LM Studio writes into the prompt: nothing else does meanwhile.
+            .disabled(writing)
         } header: {
-            Text(title)
+            HStack {
+                Text(title)
+                Spacer()
+                PromptWriterButton()
+            }
         } footer: {
             VStack(alignment: .leading, spacing: 8) {
                 Button("Add Prompt Block", systemImage: "plus") { addBlock() }
                     .labelStyle(.titleAndIcon)
                     .help("Add a block at the end: the blocks are joined, in order, into one prompt")
+                    .disabled(writing)
                 if settings.blocks.count > 1 {
                     Text("The blocks are joined, in order, into one prompt.")
                         .font(.caption)
@@ -1048,6 +1138,8 @@ private struct NegativePromptSection: View {
     var hasOwnDefault = false
     /// A sound effect's: what to keep out of the sound.
     var sound = false
+    /// Whether the guidance set here steers it (Draw Things uses its own).
+    var guided = true
 
     var body: some View {
         Section {
@@ -1072,7 +1164,7 @@ private struct NegativePromptSection: View {
             Text("Negative Prompt")
         } footer: {
             // Without guidance there is no pass for it to steer (LTX's sound always has some).
-            if settings.guidance <= 1, !hasOwnDefault {
+            if guided, settings.guidance <= 1, !hasOwnDefault {
                 Text("Used with guidance above 1.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -1159,6 +1251,9 @@ private struct ReferenceImageSection: View {
         if app.selectedModel?.family.requiresReferenceImage == true {
             return "Needed: the picture to edit. It keeps its own proportions, at about the new image’s size; the new image takes the format below."
         }
+        if app.selectedModel?.family == .drawThings {
+            return "Optional. The new image is made from it, fitted to the image’s size and cropped from the middle; Strength says how much of it changes."
+        }
         if app.selectedModel?.family == .senseNova {
             return "Optional. It keeps its own proportions, at about the new image’s size (at least 512 × 512 pixels); the new image takes the format below."
         }
@@ -1174,6 +1269,9 @@ private struct ReferenceImageSection: View {
                     prompt: settings.lastFrameImage == nil ? "Drop an image here, or pick one: the clip ends on it." : "The clip ends on this image.",
                     panelMessage: "Choose the image the clip ends on", failure: $failure
                 )
+            }
+            if app.selectedModel?.family == .drawThings, settings.referenceImage != nil {
+                StrengthRow(strength: $settings.strength)
             }
         } header: {
             Text(isUpscaler ? "Picture to Upscale" : takesLastFrame ? "First and Last Frames" : "Reference Image")
@@ -1201,6 +1299,27 @@ private struct ReferenceImageSection: View {
 
     private var panelMessage: String {
         isUpscaler ? "Choose the picture to upscale" : isVideo ? "Choose the image the clip starts from" : "Choose the reference image"
+    }
+}
+
+/// Draw Things' Strength: how much of the reference image the new one changes.
+private struct StrengthRow: View {
+    @Binding var strength: Double
+
+    var body: some View {
+        LabeledContent {
+            HStack(spacing: 6) {
+                SliderIcon("photo", help: "Lower: closer to the reference image", label: "Closer")
+                Slider(value: $strength, in: DrawThings.strengthRange, step: 0.05)
+                SliderIcon("sparkles", help: "Higher: more of it made anew", label: "Freer")
+                Text(strength.formatted(.number.precision(.fractionLength(2))))
+                    .monospacedDigit()
+                    .frame(width: 34, alignment: .trailing)
+            }
+        } label: {
+            Text("Strength")
+                .help("How much of the reference image the new one changes: 1 makes it all anew, lower keeps more of it. \(DrawThings.defaultStrength.formatted()) to start.")
+        }
     }
 }
 
@@ -1817,7 +1936,9 @@ private struct AdvancedSection: View {
     private var summary: String {
         let size = settings.size(for: family)
         var parts = family.media == .model3D || family.media == .audio ? [] : ["\(size.width) × \(size.height) px"]
-        if !family.isUpscaler {
+        if family == .drawThings {
+            parts.insert(settings.steps > 0 ? "\(settings.steps) steps" : "default steps", at: 0)
+        } else if !family.isUpscaler {
             let range = model.stepRange(quality: settings.fullPipeline(for: model))
             parts.insert("\(min(max(settings.steps, range.lowerBound), range.upperBound)) steps", at: 0)
         }
@@ -1833,9 +1954,33 @@ private struct StepsRow: View {
     let model: ModelDescriptor
 
     var body: some View {
+        if model.family == .drawThings {
+            drawThingsSteps
+        } else {
+            engineSteps
+        }
+    }
+
+    /// Draw Things: its own steps unless a number is chosen.
+    private var drawThingsSteps: some View {
+        let own = LocalAppCatalog.shared.drawThingsOwnSampling(of: model.id)?.steps
+        return Picker(selection: $settings.steps) {
+            Text(DrawThings.stepsAsSet(own: own)).tag(0)
+            Divider()
+            ForEach(DrawThings.stepChoices, id: \.self) { Text(verbatim: "\($0)").tag($0) }
+            if settings.steps > 0, !DrawThings.stepChoices.contains(settings.steps) {
+                Text(verbatim: "\(settings.steps)").tag(settings.steps)
+            }
+        } label: {
+            Text("Steps")
+                .help("Default: as set in Draw Things over HTTP, the model’s usual number over gRPC.")
+        }
+    }
+
+    private var engineSteps: some View {
         let quality = settings.fullPipeline(for: model)
         let range = model.stepRange(quality: quality)
-        LabeledContent {
+        return LabeledContent {
             HStack(spacing: 6) {
                 // Steps trade speed for refinement: hare for fewer, tortoise for more.
                 SliderIcon("hare", help: "Fewer steps: faster", label: "Faster")
@@ -1971,6 +2116,8 @@ private struct MemoryRows: View {
             "Frees the cutout's network and DINOv3 (about 2.5 GB) once the picture is read: about 7 GB instead of 9 GB. The next object loads them again, a second or two."
         case .mossSoundEffect:
             "Frees the text encoder (about 3 GB) once the description is read: at most about 9 GB instead of 12 GB, for 30 seconds of sound. The next sound loads it again, in a second or two."
+        case .drawThings:
+            ""
         case .minimaxMusic3:
             "Frees the language models (about 11 GB, 8 GB in the 4-bit version) once the song is composed, before its sound is made: about 15 GB instead of 19 GB (10 instead of 13 in 4 bits). The next song loads them again."
         }
@@ -1978,8 +2125,8 @@ private struct MemoryRows: View {
     }
 
     var body: some View {
-        // SeedVR2 already works in tiles: the switch would change nothing.
-        if !family.isUpscaler {
+        // SeedVR2 already works in tiles, and Draw Things keeps its own memory: the switch would change nothing.
+        if !family.isUpscaler, family.runsInEngine {
             Toggle(isOn: $settings.lowMemory) {
                 Text("Save memory")
                 Text(saveMemoryDescription)
@@ -2100,7 +2247,8 @@ private struct GenerateBar: View {
             let percent = model.flatMap { app.downloads.qualityProgress($0)?.fraction }.map { " · \(Int($0 * 100))%" } ?? ""
             wideButton("Downloading\(percent)", systemImage: "arrow.down.circle") {}
                 .disabled(true)
-        case .noModel, .missingReference, .emptyPrompt, .emptyLyrics, .upscaleTooLarge, .notEnoughMemory, .loraMissing, .loraMismatch:
+        case .noModel, .missingReference, .emptyPrompt, .emptyLyrics, .upscaleTooLarge, .notEnoughMemory, .loraMissing, .loraMismatch,
+             .appNotRunning, .writingPrompt:
             wideButton(generateTitle, systemImage: generateSymbol, note: note) {}
                 .disabled(true)
         case nil:
@@ -2125,7 +2273,8 @@ private struct GenerateBar: View {
 
     /// With the settings as they are now, for all the images or clips the button would queue.
     private var estimate: TimeEstimate.Result? {
-        guard let model = app.selectedModel else { return nil }
+        // Draw Things' times are its own.
+        guard let model = app.selectedModel, model.family.runsInEngine else { return nil }
         let settings = app.settings
         return TimeEstimate.estimate(
             model: model,

@@ -4,9 +4,17 @@
      Sparkle's, for the updates (Services/AppUpdater.swift). The feed is the appcast.xml attached to
      the latest GitHub release; the public key checks the EdDSA signature scripts/release.sh gives
      each update with the private key in the keychain. And the type a history item is dragged as
-     inside the strip, to move it (UTType.historyItem). -->
+     inside the strip, to move it (UTType.historyItem). And the local network, for LM Studio's and Draw
+     Things' servers (Settings › Apps): plain HTTP to them, and why another Mac of the network is reached. -->
 <plist version="1.0">
 <dict>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Turbo MLX connects to LM Studio or Draw Things on another computer of your network when its address is set in Settings › Apps.</string>
 	<key>SUFeedURL</key>
 	<string>https://github.com/rinste/turbo-mlx/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>

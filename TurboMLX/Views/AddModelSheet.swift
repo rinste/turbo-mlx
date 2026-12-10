@@ -205,7 +205,7 @@ struct AddModelSheet: View {
     private var manualForm: some View {
         Form {
             Picker("Family", selection: $family) {
-                ForEach(ModelFamily.allCases, id: \.self) { family in
+                ForEach(ModelFamily.allCases.filter(\.runsInEngine), id: \.self) { family in
                     Text(family.displayName).tag(family)
                 }
             }

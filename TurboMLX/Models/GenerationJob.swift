@@ -62,6 +62,8 @@ final class GenerationJob: Identifiable {
     /// The image as it forms: the last preview the engine wrote, and the step it shows.
     private(set) var preview: NSImage?
     private(set) var previewStep = 0
+    /// Draw Things' generation of it, under way: cancelled to stop it.
+    @ObservationIgnored var serverTask: Task<Void, Never>?
 
     init(model: ModelDescriptor, request: GenerationRequest, outputURL: URL) {
         self.model = model
@@ -73,6 +75,15 @@ final class GenerationJob: Identifiable {
 
     var statusLabel: String {
         if isCancelling { return "Stopping…" }
+        // Draw Things over HTTP says nothing until its picture is made; over gRPC it counts its steps.
+        if !model.family.runsInEngine {
+            switch phase {
+            case .starting: return "Generating in Draw Things…"
+            case .encodingPrompt: return "Draw Things is reading the prompt…"
+            case .decoding: return "Draw Things is decoding the image…"
+            default: break
+            }
+        }
         // An upscale has one step and no prompt: its picture is what is read first.
         if model.family.isUpscaler, phase == .encodingPrompt { return "Reading the picture…" }
         if model.family.isUpscaler, phase == .denoising { return "Upscaling…" }
@@ -158,6 +169,29 @@ final class GenerationJob: Identifiable {
             preview = image
             previewStep = step
         }
+    }
+
+    /// What Draw Things says as it works (gRPC): its phases, and its steps out of `total`.
+    func apply(_ event: DrawThingsEvent) {
+        switch event {
+        case .phase("encoding"):
+            phase = .encodingPrompt
+        case .phase("decoding"):
+            phase = .decoding
+        case .phase:
+            break
+        case .progress(let step, let total):
+            if phase != .denoising {
+                reportedTotal = total
+                beginDenoising()
+            }
+            advance(to: step)
+        }
+    }
+
+    /// The steps a run in Draw Things made, as its history item keeps them (0: as set there).
+    func settle(steps: Int) {
+        request.steps = steps
     }
 
     func settleFrames(_ frames: Int) {
