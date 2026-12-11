@@ -161,10 +161,13 @@ nonisolated struct GenerationSettings: Codable, Equatable, Sendable {
     var soundSeconds = 10.0
     /// Draw Things: how far the reference image is changed, 0 to 1 (its Strength).
     var strength = DrawThings.defaultStrength
-    /// The LoRA chosen for each family that takes them (`ModelFamily.takesLoRAs`), by its raw
+    /// The LoRAs chosen for each family that takes them (`ModelFamily.takesLoRAs`), by its raw
     /// value: a LoRA fits one family, so each keeps its own. Draw Things' families of models keep
-    /// theirs too, a file of Draw Things' each (`drawThingsLoRA(key:)`).
+    /// theirs too, files of Draw Things' (`drawThingsLoRAs(key:)`). The first of each is in
+    /// `loras`, where the versions that took one LoRA a model look for it (they keep reading these
+    /// settings), the others after it in `moreLoRAs`; `loras(for:)` gives them all, in order.
     var loras: [String: LoRAChoice] = [:]
+    var moreLoRAs: [String: [LoRAChoice]] = [:]
 
     var size: PixelSize {
         usesCustomSize
@@ -213,22 +216,36 @@ nonisolated struct GenerationSettings: Codable, Equatable, Sendable {
         videoQuality && model.family.isLTX
     }
 
-    func lora(for family: ModelFamily) -> LoRAChoice? {
-        family.takesLoRAs ? loras[family.rawValue] : nil
+    /// The LoRAs chosen for a family, in the order they were added: none for a family that takes none.
+    func loras(for family: ModelFamily) -> [LoRAChoice] {
+        family.takesLoRAs ? loraList(key: family.rawValue) : []
     }
 
-    mutating func setLoRA(_ choice: LoRAChoice?, for family: ModelFamily) {
-        loras[family.rawValue] = choice
+    mutating func setLoRAs(_ choices: [LoRAChoice], for family: ModelFamily) {
+        setLoRAList(choices, key: family.rawValue)
     }
 
-    /// The LoRA chosen for a family of Draw Things' models (`LocalAppCatalog.drawThingsLoRAKey`):
+    /// The LoRAs chosen for a family of Draw Things' models (`LocalAppCatalog.drawThingsLoRAKey`):
     /// each keeps its own, so a model of another family starts at None.
-    func drawThingsLoRA(key: String) -> LoRAChoice? {
-        loras[key]
+    func drawThingsLoRAs(key: String) -> [LoRAChoice] {
+        loraList(key: key)
     }
 
-    mutating func setDrawThingsLoRA(_ choice: LoRAChoice?, key: String) {
-        loras[key] = choice
+    mutating func setDrawThingsLoRAs(_ choices: [LoRAChoice], key: String) {
+        setLoRAList(choices, key: key)
+    }
+
+    private func loraList(key: String) -> [LoRAChoice] {
+        guard let first = loras[key] else { return [] }
+        return Array(([first] + (moreLoRAs[key] ?? [])).prefix(LoRAChoice.maxCount))
+    }
+
+    /// Keeps `choices`, each file once (its first place) and no more than a model takes.
+    private mutating func setLoRAList(_ choices: [LoRAChoice], key: String) {
+        var seen = Set<String>()
+        let kept = Array(choices.filter { seen.insert($0.file).inserted }.prefix(LoRAChoice.maxCount))
+        loras[key] = kept.first
+        moreLoRAs[key] = kept.count > 1 ? Array(kept.dropFirst()) : nil
     }
 
     /// The prompt sent to the model: the blocks joined in order, already trimmed.
@@ -259,8 +276,8 @@ nonisolated struct GenerationSettings: Codable, Equatable, Sendable {
         case blocks, negativePrompt, aspect, resolution, usesCustomSize, customWidth, customHeight, steps, guidance,
              randomSeed, seed, batchCount, transparentBackground, lowMemory,
              videoResolution, videoSeconds, videoFrameRate, videoAutoDuration, referenceImage, lastFrameImage, upscale, softness,
-             halfPrecision, livePreview, loras, videoQuality, gaussians, objectMode, lyrics, instrumental, songSeconds, soundSeconds,
-             strength
+             halfPrecision, livePreview, loras, moreLoRAs, videoQuality, gaussians, objectMode, lyrics, instrumental, songSeconds,
+             soundSeconds, strength
     }
 
     /// Settings saved before the prompt had blocks kept a single string.
@@ -300,6 +317,8 @@ nonisolated struct GenerationSettings: Codable, Equatable, Sendable {
         halfPrecision = try values.decodeIfPresent(Bool.self, forKey: .halfPrecision) ?? halfPrecision
         livePreview = try values.decodeIfPresent(Bool.self, forKey: .livePreview) ?? livePreview
         loras = try values.decodeIfPresent([String: LoRAChoice].self, forKey: .loras) ?? loras
+        // Absent from settings saved while a model took one LoRA: each has its one.
+        moreLoRAs = try values.decodeIfPresent([String: [LoRAChoice]].self, forKey: .moreLoRAs) ?? moreLoRAs
         videoQuality = try values.decodeIfPresent(Bool.self, forKey: .videoQuality) ?? videoQuality
         gaussians = try values.decodeIfPresent(Int.self, forKey: .gaussians) ?? gaussians
         objectMode = try values.decodeIfPresent(ObjectMode.self, forKey: .objectMode) ?? objectMode

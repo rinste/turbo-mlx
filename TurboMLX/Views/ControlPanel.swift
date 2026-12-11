@@ -88,7 +88,7 @@ private struct ResetButton: View {
 
 // MARK: - Model
 
-/// The model the main button generates with, right above it: the picker, the LoRA under it, what
+/// The model the main button generates with, right above it: the picker, the LoRAs under it, what
 /// the model is for, and whether it's downloaded and in memory.
 private struct ModelSelection: View {
     @Environment(AppModel.self) private var app
@@ -121,11 +121,11 @@ private struct ModelSelection: View {
             }
 
             if let model = app.selectedModel {
-                // The LoRA goes with the model, right under its picker.
+                // The LoRAs go with the model, right under its picker.
                 if model.family.takesLoRAs {
-                    LoRARow(model: model)
+                    LoRARows(model: model)
                 } else if model.family == .drawThings {
-                    DrawThingsLoRARow(model: model)
+                    DrawThingsLoRARows(model: model)
                 }
                 // A line limit, not fixedSize: this bar does not scroll, and a text sized for any
                 // width asks for one character per line when the window measures its minimum
@@ -581,10 +581,25 @@ private struct ModelMenu: View {
 
 // MARK: - LoRA
 
-/// The LoRA the model generates with, under it: one of the LoRAs added before or a file added now
-/// (picked, or dropped on the row), and how strongly it applies; under them the words its training
-/// captions used, which a click puts in the prompt.
-private struct LoRARow: View {
+/// The label of a LoRA row: "LoRA:" on the first, as wide as "Model:" above so that the pickers
+/// start together, and nothing on the rows after it.
+private struct LoRALabel: View {
+    let shown: Bool
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Text("Model:").hidden()
+            if shown { Text("LoRA:") }
+        }
+    }
+}
+
+/// The LoRAs the model generates with, under it, up to `LoRAChoice.maxCount` together: a row each,
+/// with its picker (one of the LoRAs added before, or a file added now) and how strongly it
+/// applies, and under it the words its training captions used, which a click puts in the prompt;
+/// then, while the model takes more, a row that adds one (None, while there is none). A file
+/// dropped on the rows goes after the others.
+private struct LoRARows: View {
     @Environment(AppModel.self) private var app
     let model: ModelDescriptor
     /// What adding a file came to, until the next choice.
@@ -593,21 +608,34 @@ private struct LoRARow: View {
     @State private var isTargeted = false
 
     var body: some View {
-        let state = app.loraState(for: model)
+        let choices = app.settings.loras(for: model.family)
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                // As wide as "Model:" above, so the two pickers start together.
-                ZStack(alignment: .leading) {
-                    Text("Model:").hidden()
-                    Text("LoRA:")
+            ForEach(Array(choices.enumerated()), id: \.element.file) { index, choice in
+                HStack(spacing: 8) {
+                    LoRALabel(shown: index == 0)
+                    LoRAMenu(model: model, current: choice, chosen: choices, add: { chooseFile(replacing: choice) }, use: use)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    LoRAStrength(choice: choice, set: setScale)
                 }
-                LoRAMenu(model: model, add: chooseFile, choose: { message = nil })
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let choice = app.settings.lora(for: model.family) {
-                    LoRAStrength(choice: choice) { app.settings.setLoRA($0, for: model.family) }
+                caption(app.loraState(of: choice, for: model))
+            }
+            if choices.count < LoRAChoice.maxCount {
+                HStack(spacing: 8) {
+                    LoRALabel(shown: choices.isEmpty)
+                    LoRAMenu(model: model, current: nil, chosen: choices, add: { chooseFile(replacing: nil) }, use: use)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            caption(state)
+            Group {
+                if isAdding {
+                    Text("Adding the LoRA…")
+                } else if let message {
+                    Text(message)
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(2) // in the bar: see ModelSelection
         }
         .padding(isTargeted ? 4 : 0)
         .background {
@@ -617,7 +645,7 @@ private struct LoRARow: View {
             guard let provider = providers.first, provider.canLoadObject(ofClass: URL.self) else { return false }
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
                 guard let url else { return }
-                Task { @MainActor in await add(url) }
+                Task { @MainActor in await add(url, replacing: nil) }
             }
             return true
         }
@@ -627,46 +655,63 @@ private struct LoRARow: View {
         }
     }
 
+    /// What a LoRA's file says: the words it was trained on, or why it can't be used.
     @ViewBuilder
     private func caption(_ state: AppModel.LoRAState) -> some View {
         Group {
-            if isAdding {
-                Text("Adding the LoRA…").foregroundStyle(.secondary)
-            } else if let message {
-                Text(message).foregroundStyle(.secondary)
-            } else {
-                switch state {
-                case .ready(_, let entry):
-                    if let words = entry.info?.triggerWords, !words.isEmpty {
-                        TriggerWords(words: words)
-                    }
-                case .missing:
-                    Label("No longer among your LoRAs.", systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
-                case .mismatch(_, let base):
-                    Label("Made for \(base.displayName), not this model.", systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
-                case .none:
-                    EmptyView()
+            switch state {
+            case .ready(_, let entry):
+                if let words = entry.info?.triggerWords, !words.isEmpty {
+                    TriggerWords(words: words)
                 }
+            case .missing:
+                Label("No longer among your LoRAs.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            case .mismatch(_, let base):
+                Label("Made for \(base.displayName), not this model.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
             }
         }
         .font(.caption)
         .lineLimit(2) // in the bar: see ModelSelection
     }
 
-    private func chooseFile() {
+    /// Puts a LoRA of the library in place of `choice`, at its strength, or (no `choice`) after the
+    /// others, as trained; no file takes `choice` off, and those after it move up.
+    private func use(_ file: String?, replacing choice: LoRAChoice?) {
+        message = nil
+        var choices = app.settings.loras(for: model.family)
+        let index = choice.flatMap { choice in choices.firstIndex { $0.file == choice.file } }
+        if let file {
+            let chosen = LoRAChoice(file: file, scale: choice?.scale ?? 1)
+            if let index { choices[index] = chosen } else { choices.append(chosen) }
+        } else if let index {
+            choices.remove(at: index)
+        }
+        app.settings.setLoRAs(choices, for: model.family)
+    }
+
+    /// Keeps a LoRA at its new strength.
+    private func setScale(_ updated: LoRAChoice) {
+        var choices = app.settings.loras(for: model.family)
+        guard let index = choices.firstIndex(where: { $0.file == updated.file }) else { return }
+        choices[index] = updated
+        app.settings.setLoRAs(choices, for: model.family)
+    }
+
+    private func chooseFile(replacing choice: LoRAChoice?) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "safetensors") ?? .data]
         panel.allowsMultipleSelection = false
         panel.message = "Choose a LoRA for \(model.family.displayName) (a .safetensors file)"
         panel.prompt = "Add"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task { await add(url) }
+        Task { await add(url, replacing: choice) }
     }
 
-    /// Adds the file to the LoRAs and, when it is for this model, chooses it.
-    private func add(_ url: URL) async {
+    /// Adds the file to the LoRAs and, when it is for this model, puts it in place of `choice`, or
+    /// after the others while the model takes more: once, a LoRA being on a model or not.
+    private func add(_ url: URL, replacing choice: LoRAChoice?) async {
         let name = url.deletingPathExtension().lastPathComponent
         do {
             // A LoRA for a model the app does not run is not worth a copy.
@@ -682,37 +727,55 @@ private struct LoRARow: View {
                 message = "Added to your LoRAs. It’s for \(base.displayName): choose that model to use it."
                 return
             }
-            message = nil
-            let scale = app.settings.lora(for: model.family)?.scale ?? 1
-            app.settings.setLoRA(LoRAChoice(file: entry.file, scale: scale), for: model.family)
+            let choices = app.settings.loras(for: model.family)
+            if entry.file != choice?.file, choices.contains(where: { $0.file == entry.file }) {
+                message = "\(entry.name) is already one of this model’s LoRAs."
+                return
+            }
+            if choice == nil, choices.count >= LoRAChoice.maxCount {
+                message = "Added to your LoRAs. A model takes \(LoRAChoice.maxCount) at once: choose None on one to make room."
+                return
+            }
+            use(entry.file, replacing: choice)
         } catch {
             message = "Couldn’t add \(name): \(error.localizedDescription)"
         }
     }
 }
 
-/// The LoRA picker: None, the LoRAs this model can use, those for other models (shown, not
-/// chosen), then adding a file and the folder they are kept in.
+/// A LoRA row's picker: None (the row's LoRA taken off), the LoRAs this model can use (one already
+/// on another row is not chosen twice), those for other models (shown, not chosen), then adding a
+/// file and the folder they are kept in. On the row that adds one, None only while the model has
+/// no LoRA.
 private struct LoRAMenu: View {
     @Environment(AppModel.self) private var app
     let model: ModelDescriptor
+    /// The row's LoRA; nil on the row that adds one.
+    let current: LoRAChoice?
+    /// The model's LoRAs, every row's.
+    let chosen: [LoRAChoice]
     let add: () -> Void
-    let choose: () -> Void
+    /// Puts a LoRA of the library (nil: none) in place of the row's, or after the others.
+    let use: (_ file: String?, _ replacing: LoRAChoice?) -> Void
     @State private var toTrash: LoRALibrary.Entry?
 
     var body: some View {
-        let current = app.settings.lora(for: model.family)
         let entries = app.loraLibrary.entries
         let usable = entries.filter { $0.info?.base.fits(model) != false }
         let others = entries.filter { $0.info?.base.fits(model) == false }
+        let elsewhere = Set(chosen.map(\.file)).subtracting([current?.file].compactMap { $0 })
+        let offersNone = current != nil || chosen.isEmpty
         Menu {
-            Toggle("None", isOn: Binding(get: { current == nil }, set: { if $0 { select(nil) } }))
+            if offersNone {
+                Toggle("None", isOn: Binding(get: { current == nil }, set: { if $0 { use(nil, current) } }))
+            }
             if !usable.isEmpty {
-                Divider()
+                if offersNone { Divider() }
                 ForEach(usable) { entry in
-                    Toggle(isOn: Binding(get: { current?.file == entry.file }, set: { if $0 { select(entry) } })) {
+                    Toggle(isOn: Binding(get: { current?.file == entry.file }, set: { if $0 { use(entry.file, current) } })) {
                         Text(entry.name)
                     }
+                    .disabled(elsewhere.contains(entry.file))
                 }
             }
             if !others.isEmpty {
@@ -736,21 +799,26 @@ private struct LoRAMenu: View {
                 Button("Move “\(entry.name)” to Trash…") { toTrash = entry }
             }
         } label: {
-            Text(current?.name ?? "None")
+            Text(current?.name ?? (chosen.isEmpty ? "None" : "Add LoRA"))
                 .foregroundStyle(current == nil ? .secondary : .primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .help("A LoRA adds what it was trained on (a person, an object, a style) to the model's images. Drop a .safetensors file here to add one.")
-        .accessibilityLabel("LoRA")
+        .help(current == nil && !chosen.isEmpty
+              ? "Another LoRA, on top of the others: each adds what it was trained on, at its own strength. Up to \(LoRAChoice.maxCount) at once."
+              : "A LoRA adds what it was trained on (a person, an object, a style) to the model's images. Drop a .safetensors file here to add one.")
+        .accessibilityLabel(current == nil && !chosen.isEmpty ? "Add LoRA" : "LoRA")
         .confirmationDialog(
             "Move “\(toTrash?.name ?? "")” to the Trash?", isPresented: Binding(get: { toTrash != nil }, set: { if !$0 { toTrash = nil } })
         ) {
             Button("Move to Trash", role: .destructive) {
                 if let entry = toTrash {
                     try? app.loraLibrary.remove(entry.file)
-                    for family in ModelFamily.allCases where app.settings.lora(for: family)?.file == entry.file {
-                        app.settings.setLoRA(nil, for: family)
+                    for family in ModelFamily.allCases {
+                        let kept = app.settings.loras(for: family)
+                        if kept.contains(where: { $0.file == entry.file }) {
+                            app.settings.setLoRAs(kept.filter { $0.file != entry.file }, for: family)
+                        }
                     }
                 }
                 toTrash = nil
@@ -759,15 +827,9 @@ private struct LoRAMenu: View {
             Text("Images made with it keep it in their settings, but can't be made again until it is added back.")
         }
     }
-
-    private func select(_ entry: LoRALibrary.Entry?) {
-        choose()
-        let scale = app.settings.lora(for: model.family)?.scale ?? 1
-        app.settings.setLoRA(entry.map { LoRAChoice(file: $0.file, scale: scale) }, for: model.family)
-    }
 }
 
-/// How strongly the LoRA chosen applies: a slider and its value.
+/// How strongly a LoRA applies: a slider and its value.
 private struct LoRAStrength: View {
     let choice: LoRAChoice
     /// Keeps the LoRA at its new strength.
@@ -778,7 +840,7 @@ private struct LoRAStrength: View {
             .controlSize(.small)
             .frame(width: 96)
             .help("How strongly the LoRA applies: 1 as it was trained, less to tone it down, more to push it further.")
-            .accessibilityLabel("LoRA strength")
+            .accessibilityLabel("\(choice.name) strength")
         Text(choice.scale, format: .number.precision(.fractionLength(2)))
             .font(.callout.monospacedDigit())
             .foregroundStyle(.secondary)
@@ -798,42 +860,47 @@ private struct LoRAStrength: View {
 
 // MARK: - Draw Things' LoRA
 
-/// The LoRA a model of Draw Things makes the image with, under it. Over gRPC, where each request
-/// names its LoRAs, one of those downloaded in Draw Things (its server lists them with its models)
-/// and how strongly it applies, with the words it was trained on: each family of models keeps its
+/// The LoRAs a model of Draw Things makes the image with, under it. Over gRPC, where each request
+/// names its LoRAs, up to `LoRAChoice.maxCount` of those downloaded in Draw Things (its server
+/// lists them with its models), a row each with how strongly it applies and the words it was
+/// trained on, then a row that adds one while there is room: each family of models keeps its
 /// own, so a model of another family starts at None. Over HTTP, where the image is made with the
 /// LoRAs selected in Draw Things, those, as its server says them.
-private struct DrawThingsLoRARow: View {
+private struct DrawThingsLoRARows: View {
     @Environment(AppModel.self) private var app
     let model: ModelDescriptor
 
     var body: some View {
         let apps = LocalAppCatalog.shared
-        let choice = app.drawThingsLoRA(for: model)
+        let choices = app.drawThingsLoRAs(for: model)
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                // As wide as "Model:" above, so the two pickers start together.
-                ZStack(alignment: .leading) {
-                    Text("Model:").hidden()
-                    Text("LoRA:")
-                }
-                if apps.drawThingsProtocol == .grpc {
-                    DrawThingsLoRAMenu(model: model)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if let choice {
-                        LoRAStrength(choice: choice) { app.settings.setDrawThingsLoRA($0, key: apps.drawThingsLoRAKey(of: model.id)) }
+            if apps.drawThingsProtocol == .grpc {
+                ForEach(Array(choices.enumerated()), id: \.element.file) { index, choice in
+                    HStack(spacing: 8) {
+                        LoRALabel(shown: index == 0)
+                        DrawThingsLoRAMenu(model: model, current: choice, chosen: choices, use: use)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        LoRAStrength(choice: choice, set: setScale)
                     }
-                } else {
+                    caption(choice)
+                }
+                if choices.count < LoRAChoice.maxCount {
+                    HStack(spacing: 8) {
+                        LoRALabel(shown: choices.isEmpty)
+                        DrawThingsLoRAMenu(model: model, current: nil, chosen: choices, use: use)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    LoRALabel(shown: true)
                     Text(selectedThere)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .help("Over HTTP, Draw Things makes the image with the LoRAs selected in it. Turn its API Server to gRPC to choose one here.")
+                        .help("Over HTTP, Draw Things makes the image with the LoRAs selected in it. Turn its API Server to gRPC to choose them here.")
                 }
-            }
-            if let choice {
-                caption(choice)
             }
         }
     }
@@ -864,33 +931,68 @@ private struct DrawThingsLoRARow: View {
         .font(.caption)
         .lineLimit(2) // in the bar: see ModelSelection
     }
+
+    /// Puts a LoRA of Draw Things' in place of `choice`, at its strength, or (no `choice`) after
+    /// the others, at the strength Draw Things gives it; none takes `choice` off.
+    private func use(_ lora: DrawThingsLoRA?, replacing choice: LoRAChoice?) {
+        let key = LocalAppCatalog.shared.drawThingsLoRAKey(of: model.id)
+        var choices = app.settings.drawThingsLoRAs(key: key)
+        let index = choice.flatMap { choice in choices.firstIndex { $0.file == choice.file } }
+        if let lora {
+            let scale = choice?.scale
+                ?? lora.weight.map { min(max($0, LoRAChoice.scaleRange.lowerBound), LoRAChoice.scaleRange.upperBound) } ?? 1
+            let chosen = LoRAChoice(file: lora.file, scale: scale)
+            if let index { choices[index] = chosen } else { choices.append(chosen) }
+        } else if let index {
+            choices.remove(at: index)
+        }
+        app.settings.setDrawThingsLoRAs(choices, key: key)
+    }
+
+    private func setScale(_ updated: LoRAChoice) {
+        let key = LocalAppCatalog.shared.drawThingsLoRAKey(of: model.id)
+        var choices = app.settings.drawThingsLoRAs(key: key)
+        guard let index = choices.firstIndex(where: { $0.file == updated.file }) else { return }
+        choices[index] = updated
+        app.settings.setDrawThingsLoRAs(choices, key: key)
+    }
 }
 
-/// The picker of Draw Things' LoRAs: None, those made for the model's family (or that do not say),
-/// those for other families (shown with their family, not chosen). The choice is the family's.
+/// A row's picker of Draw Things' LoRAs: None (the row's LoRA taken off), those made for the
+/// model's family or that do not say (one already on another row is not chosen twice), those for
+/// other families (shown with their family, not chosen). On the row that adds one, None only
+/// while the model has no LoRA.
 private struct DrawThingsLoRAMenu: View {
-    @Environment(AppModel.self) private var app
     let model: ModelDescriptor
+    /// The row's LoRA; nil on the row that adds one.
+    let current: LoRAChoice?
+    /// The model's LoRAs, every row's.
+    let chosen: [LoRAChoice]
+    let use: (_ lora: DrawThingsLoRA?, _ replacing: LoRAChoice?) -> Void
 
     var body: some View {
         let apps = LocalAppCatalog.shared
-        let current = app.settings.drawThingsLoRA(key: apps.drawThingsLoRAKey(of: model.id))
         let own = apps.drawThingsModel(of: model.id)
         let loras = apps.drawThingsLoRAs
         let usable = loras.filter { own.map($0.fits) != false }
         let others = loras.filter { own.map($0.fits) == false }
+        let elsewhere = Set(chosen.map(\.file)).subtracting([current?.file].compactMap { $0 })
+        let offersNone = current != nil || chosen.isEmpty
         Menu {
-            Toggle("None", isOn: Binding(get: { current == nil }, set: { if $0 { select(nil) } }))
+            if offersNone {
+                Toggle("None", isOn: Binding(get: { current == nil }, set: { if $0 { use(nil, current) } }))
+            }
             if loras.isEmpty {
                 Divider()
                 Text(apps.drawThingsLists ? "No LoRA downloaded in Draw Things" : "Draw Things lists its LoRAs with Enable Model Browsing on")
             }
             if !usable.isEmpty {
-                Divider()
+                if offersNone { Divider() }
                 ForEach(usable, id: \.file) { lora in
-                    Toggle(isOn: Binding(get: { current?.file == lora.file }, set: { if $0 { select(lora) } })) {
+                    Toggle(isOn: Binding(get: { current?.file == lora.file }, set: { if $0 { use(lora, current) } })) {
                         Text(lora.name)
                     }
+                    .disabled(elsewhere.contains(lora.file))
                 }
             }
             if !others.isEmpty {
@@ -901,21 +1003,15 @@ private struct DrawThingsLoRAMenu: View {
                 }
             }
         } label: {
-            Text(current.map { apps.drawThingsLoRA(file: $0.file).name } ?? "None")
+            Text(current.map { apps.drawThingsLoRA(file: $0.file).name } ?? (chosen.isEmpty ? "None" : "Add LoRA"))
                 .foregroundStyle(current == nil ? .secondary : .primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .help("A LoRA adds what it was trained on (a person, an object, a style) to the model’s images. These are the LoRAs downloaded in Draw Things: import more there.")
-        .accessibilityLabel("LoRA")
-    }
-
-    /// Chooses a LoRA: at the strength already set here, or at the one Draw Things gives it.
-    private func select(_ lora: DrawThingsLoRA?) {
-        let key = LocalAppCatalog.shared.drawThingsLoRAKey(of: model.id)
-        let scale = app.settings.drawThingsLoRA(key: key)?.scale
-            ?? lora?.weight.map { min(max($0, LoRAChoice.scaleRange.lowerBound), LoRAChoice.scaleRange.upperBound) } ?? 1
-        app.settings.setDrawThingsLoRA(lora.map { LoRAChoice(file: $0.file, scale: scale) }, key: key)
+        .help(current == nil && !chosen.isEmpty
+              ? "Another of Draw Things’ LoRAs, on top of the others: each adds what it was trained on, at its own strength. Up to \(LoRAChoice.maxCount) at once."
+              : "A LoRA adds what it was trained on (a person, an object, a style) to the model’s images. These are the LoRAs downloaded in Draw Things: import more there.")
+        .accessibilityLabel(current == nil && !chosen.isEmpty ? "Add LoRA" : "LoRA")
     }
 }
 
@@ -2100,8 +2196,8 @@ private struct StepsRow: View {
     /// Draw Things: its own steps unless a number is chosen.
     private var drawThingsSteps: some View {
         let apps = LocalAppCatalog.shared
-        let lora = settings.drawThingsLoRA(key: apps.drawThingsLoRAKey(of: model.id))
-        let own = apps.drawThingsOwnSampling(of: model.id, loras: lora.map { [$0] } ?? [])?.steps
+        let loras = settings.drawThingsLoRAs(key: apps.drawThingsLoRAKey(of: model.id))
+        let own = apps.drawThingsOwnSampling(of: model.id, loras: loras)?.steps
         let plain = apps.drawThingsOwnSampling(of: model.id)?.steps
         return Picker(selection: $settings.steps) {
             Text(DrawThings.stepsAsSet(own: own, forLoRA: own != plain)).tag(0)

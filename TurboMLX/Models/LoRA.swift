@@ -4,6 +4,11 @@ import Foundation
 /// strongly it applies.
 nonisolated struct LoRAChoice: Codable, Hashable, Sendable {
     static let scaleRange = 0.0...2.0
+    /// The most LoRAs a model takes at once. The engine adds each one's small matrices to the
+    /// layers it adapts, every family alike, and Draw Things over gRPC takes a list, but their
+    /// effects add up: past a few the picture falls apart, and their rows would crowd the bar
+    /// under the column, which does not scroll.
+    static let maxCount = 3
 
     /// The file's name in the library folder.
     var file: String

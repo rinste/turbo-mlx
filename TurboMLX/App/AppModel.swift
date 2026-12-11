@@ -33,10 +33,10 @@ final class AppModel {
         /// LTX's Quality mode needs its dev transformer, downloaded apart (`ModelFamily.qualityFiles`).
         case qualityNotDownloaded
         case qualityDownloading
-        /// The LoRA chosen for the model is not in the library any more, or not for this model.
+        /// A LoRA chosen for the model is not in the library any more, or not for this model.
         case loraMissing(String)
         case loraMismatch(String, base: String)
-        /// The LoRA chosen for a model of Draw Things is not among those it lists, or not for the
+        /// A LoRA chosen for a model of Draw Things is not among those it lists, or not for the
         /// model: what to do about it.
         case drawThingsLoRA(String)
         /// The generation should need more memory than this Mac can give (`MemoryEstimate`):
@@ -502,8 +502,9 @@ final class AppModel {
     func blocker(for model: ModelDescriptor, with settings: GenerationSettings) -> Blocker? {
         if !model.family.runsInEngine {
             if !isInstalled(model) { return .appNotRunning(.drawThings) }
-            if let choice = drawThingsLoRA(for: model, with: settings),
-               let why = LocalAppCatalog.shared.drawThingsLoRARefusal(choice, modelID: model.id) { return .drawThingsLoRA(why) }
+            for choice in drawThingsLoRAs(for: model, with: settings) {
+                if let why = LocalAppCatalog.shared.drawThingsLoRARefusal(choice, modelID: model.id) { return .drawThingsLoRA(why) }
+            }
             return model.family.takesPrompt && settings.trimmedPrompt.isEmpty ? .emptyPrompt : nil
         }
         if downloads.isDownloading(model) { return .modelDownloading }
@@ -515,10 +516,12 @@ final class AppModel {
         if model.family.takesPrompt, settings.trimmedPrompt.isEmpty { return .emptyPrompt }
         if model.family.isSong, settings.songLyrics.isEmpty { return .emptyLyrics }
         if model.family.isUpscaler, let size = settings.upscaledSize, size.megapixels > Upscale.maxMegapixels { return .upscaleTooLarge }
-        switch loraState(for: model, with: settings) {
-        case .missing(let choice): return .loraMissing(choice.name)
-        case .mismatch(let choice, let base): return .loraMismatch(choice.name, base: base.displayName)
-        case .none, .ready: break
+        for state in loraStates(for: model, with: settings) {
+            switch state {
+            case .missing(let choice): return .loraMissing(choice.name)
+            case .mismatch(let choice, let base): return .loraMismatch(choice.name, base: base.displayName)
+            case .ready: break
+            }
         }
         return memoryBlocker(for: model, with: settings)
     }
@@ -531,36 +534,40 @@ final class AppModel {
         settings.blocks[0].text = text.isEmpty ? word : "\(word), \(text)"
     }
 
-    /// The LoRA chosen for a model, as the library has it.
+    /// A LoRA chosen for a model, as the library has it.
     enum LoRAState: Equatable {
-        case none
         case ready(LoRAChoice, LoRALibrary.Entry)
         case missing(LoRAChoice)
         case mismatch(LoRAChoice, LoRABase)
     }
 
+    /// The LoRAs' matrices, all of them, as large as their files.
     private func loraGigabytes(for model: ModelDescriptor, with settings: GenerationSettings) -> Double {
-        guard case .ready(_, let entry) = loraState(for: model, with: settings) else { return 0 }
-        return Double(entry.bytes) / Double(1 << 30)
+        loraStates(for: model, with: settings).reduce(0) { total, state in
+            guard case .ready(_, let entry) = state else { return total }
+            return total + Double(entry.bytes) / Double(1 << 30)
+        }
     }
 
-    func loraState(for model: ModelDescriptor) -> LoRAState { loraState(for: model, with: settings) }
+    /// Each LoRA chosen for the model, in order.
+    func loraStates(for model: ModelDescriptor, with settings: GenerationSettings) -> [LoRAState] {
+        settings.loras(for: model.family).map { loraState(of: $0, for: model) }
+    }
 
-    func loraState(for model: ModelDescriptor, with settings: GenerationSettings) -> LoRAState {
-        guard model.family.takesLoRAs, let choice = settings.lora(for: model.family) else { return .none }
+    func loraState(of choice: LoRAChoice, for model: ModelDescriptor) -> LoRAState {
         guard let entry = loraLibrary.entry(choice.file) else { return .missing(choice) }
         if let base = entry.info?.base, base.fits(model) == false { return .mismatch(choice, base) }
         return .ready(choice, entry)
     }
 
-    /// The LoRA a generation on a model of Draw Things names: the one chosen for the model's family,
+    /// The LoRAs a generation on a model of Draw Things names: those chosen for the model's family,
     /// over gRPC, where each request says its LoRAs (over HTTP those selected in Draw Things apply).
-    func drawThingsLoRA(for model: ModelDescriptor) -> LoRAChoice? { drawThingsLoRA(for: model, with: settings) }
+    func drawThingsLoRAs(for model: ModelDescriptor) -> [LoRAChoice] { drawThingsLoRAs(for: model, with: settings) }
 
-    func drawThingsLoRA(for model: ModelDescriptor, with settings: GenerationSettings) -> LoRAChoice? {
+    func drawThingsLoRAs(for model: ModelDescriptor, with settings: GenerationSettings) -> [LoRAChoice] {
         let apps = LocalAppCatalog.shared
-        guard model.family == .drawThings, apps.drawThingsProtocol == .grpc else { return nil }
-        return settings.drawThingsLoRA(key: apps.drawThingsLoRAKey(of: model.id))
+        guard model.family == .drawThings, apps.drawThingsProtocol == .grpc else { return [] }
+        return settings.drawThingsLoRAs(key: apps.drawThingsLoRAKey(of: model.id))
     }
 
     /// A generation this Mac cannot hold: the engine would run out of memory and die with it, so
@@ -572,8 +579,9 @@ final class AppModel {
             : model.family.media == .audio ? Int(settings.soundSeconds * 50) : nil
         guard let peak = MemoryEstimate.peak(model: model, size: size, frames: frames, lowMemory: settings.lowMemory)
         else { return nil }
-        // A LoRA's matrices stay in memory beside the model's, as large as its file.
-        let needed = peak + loraGigabytes(for: model, with: settings)
+        // The LoRAs' matrices stay in memory beside the model's, each as large as its file.
+        let loras = loraGigabytes(for: model, with: settings)
+        let needed = peak + loras
         guard needed > MemoryEstimate.available() else { return nil }
         let fitsAtAll = { (candidate: ModelDescriptor) in
             MemoryEstimate.smallestPeak(model: candidate).map { $0 <= MemoryEstimate.available() } ?? false
@@ -582,8 +590,10 @@ final class AppModel {
             models.contains(where: fitsAtAll) ? "choose another model" : "the models need a Mac with more memory"
         } else if !settings.lowMemory,
                   let saving = MemoryEstimate.peak(model: model, size: size, frames: frames, lowMemory: true),
-                  saving <= MemoryEstimate.available() {
+                  saving + loras <= MemoryEstimate.available() {
             "turn on Save memory"
+        } else if loras > 0, peak <= MemoryEstimate.available() {
+            settings.loras(for: model.family).count > 1 ? "use fewer LoRAs" : "generate without the LoRA"
         } else if model.family.isUpscaler {
             "choose a smaller scale"
         } else if model.family.media == .video {
@@ -633,6 +643,8 @@ final class AppModel {
         let lastFrame = settings.lastFrameImage.flatMap { name in
             FileManager.default.fileExists(atPath: HistoryStore.referenceURL(name).path) ? name : nil
         }
+        // Every LoRA chosen for the model, each at its strength (the engine sums their adapters).
+        let loras = model.family.takesLoRAs ? settings.loras(for: model.family) : drawThingsLoRAs(for: model, with: settings)
         for seed in settings.nextSeeds() {
             // An upscale and a 3D object have no prompt: the picture (and the factor, the detail) say it all.
             let takesPrompt = model.family.takesPrompt
@@ -654,7 +666,7 @@ final class AppModel {
                 upscale: upscales ? settings.upscale : nil,
                 softness: upscales ? settings.softness : nil,
                 halfPrecision: model.family.supportsHalfPrecision && settings.halfPrecision ? true : nil,
-                loras: (model.family.takesLoRAs ? settings.lora(for: model.family) : drawThingsLoRA(for: model, with: settings)).map { [$0] },
+                loras: loras.isEmpty ? nil : loras,
                 quality: quality ? true : nil
             )
             if model.family == .drawThings, request.referenceImage != nil {
@@ -1128,11 +1140,11 @@ final class AppModel {
         if model?.family.supportsHalfPrecision == true {
             updated.halfPrecision = request.halfPrecision ?? false
         }
-        // And the LoRA: the generation's, or none, for a family that takes them.
+        // And the LoRAs: the generation's, or none, for a family that takes them.
         if let model, model.family.takesLoRAs {
-            updated.setLoRA(request.loras?.first, for: model.family)
+            updated.setLoRAs(request.loras ?? [], for: model.family)
         } else if let model, model.family == .drawThings {
-            updated.setDrawThingsLoRA(request.loras?.first, key: LocalAppCatalog.shared.drawThingsLoRAKey(of: model.id))
+            updated.setDrawThingsLoRAs(request.loras ?? [], key: LocalAppCatalog.shared.drawThingsLoRAKey(of: model.id))
         }
         return (updated, model?.id ?? selectedModelID)
     }

@@ -65,13 +65,16 @@ models want more, see the table) and room on the disk for the models you pick.
   slower, often finer), the seed (random by default), several images at once, a transparent or white background, *Save memory*, the
   *Live preview* (the image shown as it forms) and *16-bit precision* for Z-Image and Qwen-Image
   (an experiment: different details, no faster on an M1).
-- **A LoRA**, under the model, for Z-Image Turbo, FLUX.2 Klein, FLUX 3 Image Klein, Qwen-Image,
+- **LoRAs**, under the model, for Z-Image Turbo, FLUX.2 Klein, FLUX 3 Image Klein, Qwen-Image,
   Qwen-Image Edit, LTX-2.3 and LTX-2.5: a small add-on file (`.safetensors`) trained to bring a person, an object,
   a style or, for the video models, a kind of motion into the model's images and clips. Choose *Add LoRA File…* in its menu, or drop the file on it; the app keeps a
-  copy, so it is there next time, and remembers one per model. The slider sets how strongly it
-  applies (1 as trained), and its *trigger word*, when the file names one, goes into the prompt
-  with a click. A LoRA made for another model (FLUX.1, Stable Diffusion) is turned away with a
-  word on why.
+  copy, so it is there next time, and remembers each model's. Up to three apply together, a
+  person and a style for instance: once one is chosen, the *Add LoRA* row under it takes the
+  next, and a file dropped on the rows goes after the others; *None* in a LoRA's menu takes it
+  off. Each has its slider for how strongly it applies (1 as trained; their effects add up, so
+  several often want less than 1 each), and its *trigger word*, when the file names one, goes
+  into the prompt with a click. The memory check counts every LoRA's file. A LoRA made for
+  another model (FLUX.1, Stable Diffusion) is turned away with a word on why.
 - **LM Studio writes the prompt.** With [LM Studio](https://lmstudio.ai) and its server running,
   *Write*, next to *Prompt*, turns what the blocks say, in any language, into a full English
   prompt for the model chosen, word by word; ⌘Z brings your blocks back. Its menu picks which
@@ -81,9 +84,9 @@ models want more, see the table) and room on the disk for the models you pick.
   a *Strength*) and, when set, the steps go from here, the model and its other settings are
   those chosen in Draw Things, and the image lands in the history. Over gRPC, with Enable Model
   Browsing on, each of its models can be picked here and each step shows as it goes, and the
-  *LoRA* row under the model offers the LoRAs downloaded in Draw Things, those made for the
-  model's family (each family keeps its own, another starts at None), with a strength and their
-  trigger words (a Lightning or Hyper LoRA runs at its few steps, without guidance); over HTTP
+  *LoRA* rows under the model offer the LoRAs downloaded in Draw Things, those made for the
+  model's family, up to three together (each family keeps its own, another starts at None), each
+  with a strength and its trigger words (a Lightning or Hyper LoRA runs at its few steps, without guidance); over HTTP
   the LoRAs selected in Draw Things apply. When it
   runs on this Mac and the Mac has less than 64 GB, the app first frees the memory its own
   model holds.
@@ -137,8 +140,10 @@ agents* shows the command to give any other MCP client. The assistant then has f
 - `list_models`: the models, which are downloaded, what each makes and needs, whether it fits
   this Mac.
 - `generate`: an image, a clip, a song or a sound, with its prompt and, if it likes, size, steps,
-  guidance, seed, count, duration or lyrics. A reference picture can be a file on the Mac or an
-  earlier result; `save_to` copies the result to a file or folder of the assistant's choosing.
+  guidance, seed, count, duration, lyrics or up to three of your LoRAs (those `list_models` lists
+  for the model, with their trigger words), each at its strength. A reference picture can be a
+  file on the Mac or an earlier result; `save_to` copies the result to a file or folder of the
+  assistant's choosing.
 - `get_job`, `cancel_job`, `list_history`: follow a generation (with a small preview of the
   picture), stop it, look back at earlier ones.
 

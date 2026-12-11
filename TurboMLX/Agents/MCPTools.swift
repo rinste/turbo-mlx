@@ -19,6 +19,7 @@ enum MCPTools {
     - Call list_models first. Only a model with "downloaded": true can generate; the user downloads models in Turbo MLX (several GB each), so ask them rather than settle for a model that is not there. "fits_this_mac" says whether its memory needs fit.
     - generate queues the work and returns its jobs at once. get_job with wait_seconds (50 at a time is safe) says when a job is done, gives the path of its file and shows the image. An image takes seconds to a minute, a clip several minutes; jobs run one at a time, after those the user queued in the window.
     - To edit a picture, animate it, upscale it or make a 3D object of it, give reference_image: the job_id of an earlier result, or the path of a picture on this Mac.
+    - A model whose list_models entry lists "loras" (the user's, added in the app) takes up to \(LoRAChoice.maxCount) of them together, a person and a style for instance: give their names in loras, each with its strength. Put a LoRA's trigger_words, when it has some, in the prompt.
     - save_to copies the result to a file or folder you name. Without it, the path is inside the app's own folder, which macOS may ask the user about before letting you read it.
     """
 
@@ -55,6 +56,19 @@ enum MCPTools {
                     "last_frame_image": ["type": "string", "description": "LTX clips: the picture the clip ends on, given as reference_image."],
                     "scale": ["type": "number", "description": "The upscaler: 2, 3 or 4 times the picture's sides. 2 if left out."],
                     "strength": ["type": "number", "description": "Draw Things models given a reference_image: how far it is changed, 0 to 1."],
+                    "loras": [
+                        "type": "array", "maxItems": LoRAChoice.maxCount,
+                        "description": "Up to \(LoRAChoice.maxCount) LoRAs applied together, for the models whose list_models entry lists some under \"loras\": each its name as listed there, with its strength (scale, 0 to 2: 1 as trained, its own for Draw Things' if left out). Left out, none.",
+                        "items": [
+                            "type": "object",
+                            "properties": [
+                                "name": ["type": "string", "description": "A LoRA's name, as list_models gives it for the model."],
+                                "scale": ["type": "number", "description": "How strongly it applies, 0 to 2."],
+                            ] as [String: Any],
+                            "required": ["name"],
+                            "additionalProperties": false,
+                        ] as [String: Any],
+                    ] as [String: Any],
                     "save_memory": ["type": "boolean", "description": "Load the model in parts to need less memory, slower. The app's choice for this Mac if left out."],
                     "save_to": ["type": "string", "description": "A path on this Mac to copy the result to once it is done: a file, or a folder (ending in /) to keep the app's file name. With several results the file names are numbered."],
                 ] as [String: Any],
@@ -114,8 +128,10 @@ enum MCPTools {
             let result: [String: Any]
             switch tool {
             case "list_models":
+                app.loraLibrary.refresh()
                 result = listModels(app)
             case "generate":
+                app.loraLibrary.refresh()
                 result = try await generate(arguments, app: app, server: server)
             case "get_job":
                 let id = try jobID(arguments)
@@ -167,6 +183,8 @@ enum MCPTools {
         if family.media == .video || family.media == .audio { inputs.append("duration") }
         if family.isUpscaler { inputs.append("scale") }
         if family == .drawThings { inputs.append("strength") }
+        let loras = availableLoRAs(for: model, app: app)
+        if loras != nil { inputs.append("loras") }
         let defaults = AppModel.initialSettings(for: model)
         var entry: [String: Any] = [
             "id": model.id,
@@ -188,7 +206,59 @@ enum MCPTools {
         }
         let size = defaults.size(for: family)
         if size.width > 0, !family.isUpscaler { entry["default_size"] = "\(size.width)x\(size.height)" }
+        if let loras {
+            entry["loras"] = loras.map { lora -> [String: Any] in
+                lora.triggerWords.isEmpty ? ["name": lora.name] : ["name": lora.name, "trigger_words": lora.triggerWords]
+            }
+        }
         return entry
+    }
+
+    /// The LoRAs an agent can give a model, by name: those of the user's LoRAs (added in the app,
+    /// under the model) made for it or that do not say, each as trained; for a model of Draw Things
+    /// over gRPC, those Draw Things lists for its family, at the strength it gives them. Nil for a
+    /// model that takes none.
+    private static func availableLoRAs(
+        for model: ModelDescriptor, app: AppModel
+    ) -> [(name: String, file: String, scale: Double, triggerWords: [String])]? {
+        if model.family.takesLoRAs {
+            return app.loraLibrary.entries.filter { $0.info?.base.fits(model) != false }.map { ($0.name, $0.file, 1, $0.info?.triggerWords ?? []) }
+        }
+        let apps = LocalAppCatalog.shared
+        guard model.family == .drawThings, apps.drawThingsProtocol == .grpc else { return nil }
+        let own = apps.drawThingsModel(of: model.id)
+        return apps.drawThingsLoRAs.filter { own.map($0.fits) != false }.map { lora in
+            (lora.name, lora.file, lora.weight.map { min(max($0, LoRAChoice.scaleRange.lowerBound), LoRAChoice.scaleRange.upperBound) } ?? 1,
+             lora.triggerWords)
+        }
+    }
+
+    /// The LoRAs an agent asked for, by their names in `availableLoRAs`, each once.
+    private static func loras(_ value: Any, for model: ModelDescriptor, app: AppModel) throws -> [LoRAChoice] {
+        guard let list = value as? [Any] else { throw MCPToolError("loras is a list of {name, scale}.") }
+        guard let available = availableLoRAs(for: model, app: app) else {
+            throw MCPToolError("\(model.shortName) takes no LoRAs: leave loras out.")
+        }
+        guard list.count <= LoRAChoice.maxCount else { throw MCPToolError("At most \(LoRAChoice.maxCount) LoRAs go together.") }
+        var choices: [LoRAChoice] = []
+        for item in list {
+            let object = item as? [String: Any]
+            guard let name = (object?["name"] as? String ?? item as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
+                throw MCPToolError("Each LoRA needs its name, as list_models gives it.")
+            }
+            guard let lora = available.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame || $0.file.caseInsensitiveCompare(name) == .orderedSame }) else {
+                throw MCPToolError("\(model.shortName) has no LoRA \"\(name)\"" + (available.isEmpty
+                    ? ": the user adds LoRAs in Turbo MLX, under the model."
+                    : ": its LoRAs are " + available.map { "\"\($0.name)\"" }.joined(separator: ", ") + "."))
+            }
+            guard !choices.contains(where: { $0.file == lora.file }) else {
+                throw MCPToolError("The LoRA \"\(lora.name)\" is given twice: give it once, at the strength wanted.")
+            }
+            let scale = (object?["scale"] as? NSNumber).map(\.doubleValue) ?? lora.scale
+            guard scale.isFinite else { throw MCPToolError("A LoRA's scale is a number from 0 to 2.") }
+            choices.append(LoRAChoice(file: lora.file, scale: min(max(scale, LoRAChoice.scaleRange.lowerBound), LoRAChoice.scaleRange.upperBound)))
+        }
+        return choices
     }
 
     /// A model by its id, or by its name for an agent that read it off the list or knows it by
@@ -257,6 +327,14 @@ enum MCPTools {
             settings.upscale = scale
         }
         if let strength = number(arguments, "strength") { settings.strength = min(max(strength, 0), 1) }
+        if let given = arguments["loras"] {
+            let choices = try loras(given, for: model, app: app)
+            if family == .drawThings {
+                settings.setDrawThingsLoRAs(choices, key: LocalAppCatalog.shared.drawThingsLoRAKey(of: model.id))
+            } else {
+                settings.setLoRAs(choices, for: family)
+            }
+        }
         if let saveMemory = arguments["save_memory"] as? Bool { settings.lowMemory = saveMemory }
         if family.takesReferenceImage {
             settings.referenceImage = try await reference("reference_image", arguments, app: app)
@@ -376,6 +454,12 @@ enum MCPTools {
             "created": ISO8601DateFormatter().string(from: item.createdAt),
         ]
         if !item.prompt.isEmpty { entry["prompt"] = item.prompt }
+        if let loras = item.request.loras, !loras.isEmpty {
+            let drawThings = LocalApp.drawThings.owns(item.modelID)
+            entry["loras"] = loras.map { lora -> [String: Any] in
+                ["name": drawThings ? LocalAppCatalog.shared.drawThingsLoRA(file: lora.file).name : lora.name, "scale": lora.scale]
+            }
+        }
         if item.size.width > 0 { entry["width"] = item.size.width; entry["height"] = item.size.height }
         if item.kind == .video, let frames = item.request.frames, let fps = item.request.fps, fps > 0 {
             entry["duration"] = (Double(frames) / Double(fps) * 10).rounded() / 10
