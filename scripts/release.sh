@@ -12,7 +12,9 @@
 #
 # To publish a version: raise MARKETING_VERSION and CURRENT_PROJECT_VERSION in the project (Sparkle
 # compares build numbers, so the second must grow with every release; the script checks it against
-# the published one), run `swift scripts/make-acknowledgements.swift` if dependencies changed, run
+# the published one), run `swift scripts/make-acknowledgements.swift` if dependencies changed, push
+# the version's news to main (news/index.html, the What's New window: GitHub serves the old page for
+# up to five minutes, and whoever updates sooner would see that one), run
 # this script and attach both files to a GitHub release tagged with the same version (v1.1 for
 # 1.1), not a pre-release. Publishing it is what ships the update: the app reads the appcast.xml
 # of the latest release. Signing the feed uses Sparkle's private key in the keychain (made once
@@ -119,5 +121,9 @@ xcrun stapler staple "$DMG"
 
 step "Update feed"
 scripts/make-appcast.sh "$DMG"
+
+# The first launch of the new version opens the What's New window, with the page on GitHub.
+curl -fsL "https://raw.githubusercontent.com/rinste/turbo-mlx/main/news/index.html" 2>/dev/null | grep -qF "$VERSION" ||
+  print -u2 "Note: the news on GitHub do not name $VERSION. Push news/index.html to main before publishing the release."
 
 step "Done: $DMG and $OUT/appcast.xml, for a release tagged v$VERSION"

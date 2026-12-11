@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<!--
+  What Turbo MLX shows in its What's New window, at launch and after each update.
+
+  Every copy of the app reads this file from the main branch on GitHub: a change pushed here is on
+  everyone's screen within about five minutes, with no release. Open the file in Safari to see how
+  it looks.
+
+  - To post a message, edit what is between BEGIN and END. Plain HTML: <h1>, <h2>, <p>, <ul>, <a>.
+  - A box that stands out:   <div class="note"><p>…</p></div>
+  - A picture, put next to this file:   <img src="picture.webp" alt="What it shows">
+  - Links open in the browser. Scripts do not run.
+  - To show nothing, empty the file: the window stays shut.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>What’s New in Turbo MLX</title>
+<style>
+  :root { color-scheme: light dark; --text: #1d1d1f; --soft: #6e6e73; --line: #e3e3e6; --box: #f5f5f7; --link: #0066cc; }
+  @media (prefers-color-scheme: dark) {
+    :root { --text: #f0f0f2; --soft: #a1a1a6; --line: #3a3a3c; --box: #2a2a2c; --link: #4da3ff; }
+  }
+  html { background: Canvas; }
+  body { margin: 0 auto; padding: 32px 36px 36px; max-width: 620px; font: 14px/1.5 -apple-system, sans-serif; color: var(--text); cursor: default; }
+  h1 { margin: 0 0 6px; font-size: 26px; line-height: 1.2; letter-spacing: -0.01em; }
+  h2 { margin: 0 0 4px; font-size: 15px; line-height: 1.35; }
+  p { margin: 0 0 10px; }
+  ul { margin: 0 0 10px; padding-left: 20px; }
+  a { color: var(--link); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  img { display: block; max-width: 100%; margin: 12px 0; border-radius: 8px; }
+  section { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
+  section p:last-child { margin-bottom: 0; }
+  .lead { color: var(--soft); font-size: 15px; }
+  .note { margin: 20px 0; padding: 14px 16px; border-radius: 10px; background: var(--box); }
+  .note p:last-child { margin-bottom: 0; }
+  footer { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--soft); font-size: 13px; }
+</style>
+</head>
+<body>
+<!-- BEGIN -->
+
+<h1>What’s new in Turbo MLX 1.12</h1>
+<p class="lead">AI assistants can use the app, Draw Things’ models join the picker, and LM Studio can write your prompts.</p>
+
+<section>
+  <h2>Let an AI assistant use the app (MCP)</h2>
+  <p>Turn on Claude, Codex, Cursor, Windsurf or Gemini CLI in <b>Settings › Agents</b>, then ask it for images, clips, songs, sounds or 3D objects. What it makes lands in your history.</p>
+  <p>Each result now has a number under its thumbnail, so you can say “take the prompt of image 3 and make it with another model”.</p>
+</section>
+
+<section>
+  <h2>Make images with Draw Things</h2>
+  <p>Turn on the API Server in Draw Things and it appears in the model picker. Over gRPC you can pick each of its models and use the LoRAs you downloaded there. <b>Settings › Apps</b> shows whether it answers.</p>
+</section>
+
+<section>
+  <h2>Write your prompts with LM Studio</h2>
+  <p>Jot down the idea in any language and press <b>Write</b>, next to Prompt: a language model running in LM Studio turns it into a full prompt for the model you chose. ⌘Z brings your words back.</p>
+</section>
+
+<section>
+  <h2>Up to three LoRAs together</h2>
+  <p>Combine a person and a style, for instance, each with its own strength. Once you choose a LoRA, the row to add the next one appears under it.</p>
+</section>
+
+<footer>
+  <a href="https://github.com/rinste/turbo-mlx/releases">All release notes</a> · <a href="https://github.com/rinste/turbo-mlx">Turbo MLX on GitHub</a>
+</footer>
+
+<!-- END -->
+</body>
+</html>
