@@ -108,7 +108,8 @@ models want more, see the table) and room on the disk for the models you pick.
 - **While it generates:** progress, time left and, with *Live preview*, the image taking shape.
 - **The history**, a strip along the bottom: oldest on the left, newest on the right, or in your
   own order (drag a picture where you want it; the menu next to *History* switches between the
-  two). Waiting generations queue up after it.
+  two). Waiting generations queue up after it. The number under each item stays its own, whatever
+  the order and whatever is deleted: it is how to name it to an AI assistant (see *Agents*).
 - **Going back to an earlier one:** click it (or use ← →) to see it again. Its prompt, model and
   settings return to the left column, with a new seed, so you can make variations; ⌘Z restores
   what you had there before.
@@ -139,17 +140,23 @@ agents* shows the command to give any other MCP client. The assistant then has f
 
 - `list_models`: the models, which are downloaded, what each makes and needs, whether it fits
   this Mac.
-- `generate`: an image, a clip, a song or a sound, with its prompt and, if it likes, size, steps,
-  guidance, seed, count, duration, lyrics or up to three of your LoRAs (those `list_models` lists
-  for the model, with their trigger words), each at its strength. A reference picture can be a
-  file on the Mac or an earlier result; `save_to` copies the result to a file or folder of the
-  assistant's choosing.
+- `generate`: an image, a clip, a song, a sound or a 3D object, with every control the left column
+  has for the model: the prompt, in blocks if it likes, the format or the exact size, steps,
+  guidance, seed, count, the clip's mode, duration and frame rate, lyrics, up to three of your
+  LoRAs (those `list_models` lists for the model, with their trigger words) and so on. A
+  reference picture can be a file on the Mac or an earlier result; `save_to` copies the result to
+  a file or folder of the assistant's choosing.
 - `get_job`, `cancel_job`, `list_history`: follow a generation (with a small preview of the
-  picture), stop it, look back at earlier ones.
+  picture), stop it, look back at earlier ones and read all they were made with.
 
-What an assistant asks for queues after your own generations and lands in the history like
-anything else. It never downloads a model: a missing one is yours to download. When the app is
-closed, the first request opens it.
+Name a result by the number under it in the history: *"take the prompt of image 3 and make it
+with FLUX.2 Klein"*, *"animate 12"*.
+
+What an assistant asks for queues after your own generations, and while it runs the left column
+says who asked and for what; your prompt and settings stay as you left them. The result lands in
+the history like anything else: click it for its prompt, model and settings. An assistant never
+downloads a model: a missing one is yours to download. When the app is closed, the first request
+opens it.
 
 ## Models
 
@@ -473,7 +480,7 @@ SwiftUI ── JSON lines (stdin/stdout) ──▶ turbo-engine serve ──▶ 
 
 | What | Where |
 |---|---|
-| History (PNGs, MP4s + `history.json`) | `~/Library/Containers/io.github.rinste.TurboMLX/Data/Library/Application Support/TurboMLX/History` |
+| History (PNGs, MP4s + `history.json`, the items' numbers in `numbers.json`) | `~/Library/Containers/io.github.rinste.TurboMLX/Data/Library/Application Support/TurboMLX/History` |
 | Models | `~/.cache/huggingface/hub`, or the folder chosen in Settings → Models; sealed build: `…/Containers/io.github.rinste.TurboMLX/Data/Library/Application Support/TurboMLX/Models/hub` |
 
 ```

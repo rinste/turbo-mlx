@@ -51,6 +51,9 @@ final class GenerationJob: Identifiable {
     var reportedTotal: Int?
     var startedAt: Date?
     var isCancelling = false
+    /// The agent that asked for it through MCP ("Claude Code"), nil for the user's own: the left
+    /// column, whose controls are not its settings, says so while it runs.
+    var agent: String?
     /// Why it ended without a file, once it has: the engine's or Draw Things' error, or the one that
     /// dropped it from the queue. A job stopped by hand has none.
     var failure: String?

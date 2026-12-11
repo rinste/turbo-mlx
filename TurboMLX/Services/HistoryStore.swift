@@ -16,10 +16,23 @@ final class HistoryStore {
     /// The order the user dragged the items into, left to right (ids of items since deleted are
     /// skipped). Kept in its own file, so the index stays as older versions read it.
     private(set) var customOrder: [HistoryItem.ID] = []
+    /// Each item's number, shown under its thumbnail: 1 for the oldest of those there were when the
+    /// numbers came in, then one more for each new item. It stays the item's through reordering and
+    /// is never given again after a deletion, so the user can name a result by it, to an agent
+    /// (`MCPTools`) too. Kept in its own file, as the order is.
+    private(set) var numbers: [HistoryItem.ID: Int] = [:]
+    @ObservationIgnored private var nextNumber = 1
 
     @ObservationIgnored private var reservedNames: Set<String> = []
     private var indexURL: URL { Self.directory.appending(path: "history.json") }
     private var orderURL: URL { Self.directory.appending(path: "order.json") }
+    private var numbersURL: URL { Self.directory.appending(path: "numbers.json") }
+
+    /// `numbers.json`: the numbers by the items' ids, and the next one to give.
+    private struct Numbers: Codable {
+        var next: Int
+        var items: [String: Int]
+    }
 
     private static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
@@ -49,6 +62,7 @@ final class HistoryStore {
             // Images deleted from Finder simply drop out of the history.
             items = stored.filter { FileManager.default.fileExists(atPath: url(for: $0).path) }
             customOrder = (try? Self.decoder.decode([HistoryItem.ID].self, from: Data(contentsOf: orderURL))) ?? []
+            loadNumbers()
         } catch {
             loadError = error.localizedDescription
         }
@@ -90,6 +104,42 @@ final class HistoryStore {
     func item(withID id: HistoryItem.ID?) -> HistoryItem? {
         guard let id else { return nil }
         return items.first { $0.id == id }
+    }
+
+    func number(of item: HistoryItem) -> Int? { numbers[item.id] }
+
+    func item(numbered number: Int) -> HistoryItem? {
+        items.first { numbers[$0.id] == number }
+    }
+
+    /// Reads the items' numbers and gives one to those without, oldest first: all of them the first
+    /// time, then any a version without numbers added.
+    private func loadNumbers() {
+        if let stored = try? Self.decoder.decode(Numbers.self, from: Data(contentsOf: numbersURL)) {
+            numbers = Dictionary(stored.items.compactMap { id, number in UUID(uuidString: id).map { ($0, number) } }) { first, _ in first }
+            nextNumber = max(stored.next, (numbers.values.max() ?? 0) + 1)
+        }
+        let unnumbered = items.reversed().filter { numbers[$0.id] == nil }
+        guard !unnumbered.isEmpty else { return }
+        for item in unnumbered { giveNumber(to: item) }
+        saveNumbers()
+    }
+
+    private func giveNumber(to item: HistoryItem) {
+        numbers[item.id] = nextNumber
+        nextNumber += 1
+    }
+
+    private func saveNumbers() {
+        let present = Set(items.map(\.id))
+        numbers = numbers.filter { present.contains($0.key) }
+        do {
+            try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
+            let stored = Numbers(next: nextNumber, items: Dictionary(uniqueKeysWithValues: numbers.map { ($0.key.uuidString, $0.value) }))
+            try Self.encoder.encode(stored).write(to: numbersURL, options: .atomic)
+        } catch {
+            loadError = error.localizedDescription
+        }
     }
 
     func url(for item: HistoryItem) -> URL {
@@ -213,7 +263,9 @@ final class HistoryStore {
 
     func add(_ item: HistoryItem) {
         items.insert(item, at: 0)
+        giveNumber(to: item)
         save()
+        saveNumbers()
     }
 
     /// Moves the images to the Trash, so a deletion can still be undone from Finder.
@@ -225,6 +277,7 @@ final class HistoryStore {
         }
         items.removeAll { ids.contains($0.id) }
         save()
+        saveNumbers()
         if customOrder.contains(where: ids.contains) { saveOrder() }
     }
 

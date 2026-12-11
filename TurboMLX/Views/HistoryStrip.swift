@@ -16,6 +16,15 @@ struct HistoryStrip: View {
 
     private let thumbnailHeight: CGFloat = 92
     private let rowPadding: CGFloat = 10
+    /// A thumbnail with the number under it.
+    private var tileHeight: CGFloat { thumbnailHeight + NumberBadge.space }
+    /// What a scroll bar that is always shown (System Settings › Appearance, or a mouse) takes under
+    /// the row: the strip grows by it, or it would cover the numbers.
+    @State private var scrollBarHeight = Self.currentScrollBarHeight
+
+    private static var currentScrollBarHeight: CGFloat {
+        NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+    }
 
     var body: some View {
         @Bindable var app = app
@@ -60,6 +69,7 @@ struct HistoryStrip: View {
             }
             .padding(.horizontal, 14)
             .padding(.top, 8)
+            .padding(.bottom, 4)
 
             let isEmpty = app.history.items.isEmpty && app.pendingJobs.isEmpty
             // The "+" outside the scroll view, so it is always there: back to the next generation
@@ -68,20 +78,18 @@ struct HistoryStrip: View {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal) {
                         LazyHStack(spacing: 8) {
-                            ForEach(app.arrangedHistory) { item in
-                                HistoryThumbnail(item: item, height: thumbnailHeight, isSelected: app.isSelected(item))
-                                    .id(item.id)
-                            }
-                            // The running job next to the images it will join, then the queue.
-                            ForEach(app.pendingJobs) { job in
-                                JobThumbnail(job: job, height: thumbnailHeight, isSelected: app.isSelected(job))
-                                    .id(job.id)
+                            // The running job next to the images it will join, then the queue. One
+                            // list for all: a job and the item it becomes have the same id, and in
+                            // two lists the lazy stack kept the job's tile once it was done.
+                            ForEach(app.arrangedHistory.map(StripEntry.item) + app.pendingJobs.map(StripEntry.job)) { entry in
+                                StripTile(entry: entry, height: thumbnailHeight)
+                                    .id(entry.id)
                             }
                             if isEmpty {
                                 Text("Generated images will appear here.")
                                     .font(.callout)
                                     .foregroundStyle(.tertiary)
-                                    .frame(height: thumbnailHeight)
+                                    .frame(height: tileHeight)
                             }
                         }
                         .padding(.leading, 14)
@@ -90,7 +98,7 @@ struct HistoryStrip: View {
                         // Only the vertical, which scrolling leaves alone.
                         .onGeometryChange(for: CGFloat.self) { proxy in
                             let row = proxy.frame(in: .named("HistoryStrip"))
-                            return row.minY + (row.height - thumbnailHeight) / 2 - rowPadding
+                            return row.minY + (row.height - tileHeight) / 2 - rowPadding
                         } action: {
                             rowOffset = $0
                         }
@@ -110,6 +118,7 @@ struct HistoryStrip: View {
                 }
                 if !isEmpty {
                     NewTile(height: thumbnailHeight)
+                        .padding(.bottom, NumberBadge.space)
                         .padding(.trailing, 14)
                         .padding(.vertical, rowPadding)
                         .offset(y: rowOffset)
@@ -117,7 +126,10 @@ struct HistoryStrip: View {
             }
             .coordinateSpace(.named("HistoryStrip"))
         }
-        .frame(height: thumbnailHeight + 48)
+        .frame(height: tileHeight + 52 + scrollBarHeight)
+        .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
+            scrollBarHeight = Self.currentScrollBarHeight
+        }
         .background(.background)
         .confirmationDialog(
             "Clear the history?",
@@ -168,6 +180,52 @@ private struct NewTile: View {
     }
 }
 
+/// What the strip shows: an item of the history, or a job that will be one, with the same id.
+private enum StripEntry: Identifiable {
+    case item(HistoryItem)
+    case job(GenerationJob)
+
+    var id: UUID {
+        switch self {
+        case .item(let item): item.id
+        case .job(let job): job.id
+        }
+    }
+}
+
+private struct StripTile: View {
+    @Environment(AppModel.self) private var app
+    let entry: StripEntry
+    let height: CGFloat
+
+    var body: some View {
+        switch entry {
+        case .item(let item): HistoryThumbnail(item: item, height: height, isSelected: app.isSelected(item))
+        case .job(let job): JobThumbnail(job: job, height: height, isSelected: app.isSelected(job))
+        }
+    }
+}
+
+/// An item's number under its thumbnail, how the user names it to an agent ("image 3"): it stays the
+/// item's whatever the order of the strip (`HistoryStore.numbers`).
+private struct NumberBadge: View {
+    /// What it takes under a thumbnail, the gap above it included.
+    static let space: CGFloat = 20
+
+    let number: Int
+    let isSelected: Bool
+
+    var body: some View {
+        Text(verbatim: "\(number)")
+            .font(.caption2.weight(isSelected ? .semibold : .regular).monospacedDigit())
+            .foregroundStyle(isSelected ? AnyShapeStyle(.background) : AnyShapeStyle(.secondary))
+            .padding(.horizontal, 6)
+            .frame(minWidth: 18, minHeight: 15, maxHeight: 15)
+            .background(isSelected ? AnyShapeStyle(Color.active) : AnyShapeStyle(.quaternary), in: Capsule())
+            .accessibilityLabel("Number \(number)")
+    }
+}
+
 private func thumbnailWidth(for size: PixelSize, height: CGFloat) -> CGFloat {
     // A 3D object has no size: its still is square.
     guard size.width > 0, size.height > 0 else { return height }
@@ -184,53 +242,60 @@ private struct HistoryThumbnail: View {
 
     var body: some View {
         let url = app.url(for: item)
-        FileImage(url: app.posterURL(for: item), maxPixelSize: 320)
-            .aspectRatio(contentMode: .fill)
-            .frame(width: thumbnailWidth(for: item.size, height: height), height: height)
-            .background {
-                if item.request.transparentBackground { Checkerboard(squareSize: 6) }
-            }
-            .overlay(alignment: .bottomLeading) {
-                if item.kind == .video || item.kind == .audio {
-                    Image(systemName: item.isSoundEffect ? "waveform" : item.kind == .audio ? "music.note" : "play.fill")
-                        .font(.caption2)
-                        .padding(4)
-                        .background(.black.opacity(0.5), in: Circle())
-                        .foregroundStyle(.white)
-                        .padding(5)
+        let number = app.history.number(of: item)
+        VStack(spacing: 0) {
+            FileImage(url: app.posterURL(for: item), maxPixelSize: 320)
+                .aspectRatio(contentMode: .fill)
+                .frame(width: thumbnailWidth(for: item.size, height: height), height: height)
+                .background {
+                    if item.request.transparentBackground { Checkerboard(squareSize: 6) }
                 }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay {
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(isSelected ? Color.active : Color.primary.opacity(0.1), lineWidth: isSelected ? 3 : 1)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture { app.select(item, undoManager: undoManager) }
-            .onHover { inside in
-                // While the button is down the item under the pointer is the one being dragged:
-                // leaving it, or passing over the others, must not change which one moves.
-                guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
-                if inside {
-                    app.pointedHistoryItem = item.id
-                } else if app.pointedHistoryItem == item.id {
-                    app.pointedHistoryItem = nil
+                .overlay(alignment: .bottomLeading) {
+                    if item.kind == .video || item.kind == .audio {
+                        Image(systemName: item.isSoundEffect ? "waveform" : item.kind == .audio ? "music.note" : "play.fill")
+                            .font(.caption2)
+                            .padding(4)
+                            .background(.black.opacity(0.5), in: Circle())
+                            .foregroundStyle(.white)
+                            .padding(5)
+                    }
                 }
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(isSelected ? Color.active : Color.primary.opacity(0.1), lineWidth: isSelected ? 3 : 1)
+                }
+            Group {
+                if let number { NumberBadge(number: number, isSelected: isSelected) }
             }
-            // The file, for Finder, other apps and the reference image; and the item itself, which
-            // only this strip reads, to move it.
-            .onDrag {
+            .frame(height: NumberBadge.space, alignment: .bottom)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { app.select(item, undoManager: undoManager) }
+        .onHover { inside in
+            // While the button is down the item under the pointer is the one being dragged:
+            // leaving it, or passing over the others, must not change which one moves.
+            guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+            if inside {
                 app.pointedHistoryItem = item.id
-                let provider = NSItemProvider(contentsOf: url) ?? NSItemProvider()
-                provider.registerDataRepresentation(for: .historyItem, visibility: .all) { completion in
-                    completion(Data(item.id.uuidString.utf8), nil)
-                    return nil
-                }
-                return provider
+            } else if app.pointedHistoryItem == item.id {
+                app.pointedHistoryItem = nil
             }
-            .onDrop(of: [.historyItem], delegate: HistoryMoveDelegate(target: item.id, app: app))
-            .contextMenu { HistoryItemMenu(item: item) }
-            .help(item.caption)
+        }
+        // The file, for Finder, other apps and the reference image; and the item itself, which
+        // only this strip reads, to move it.
+        .onDrag {
+            app.pointedHistoryItem = item.id
+            let provider = NSItemProvider(contentsOf: url) ?? NSItemProvider()
+            provider.registerDataRepresentation(for: .historyItem, visibility: .all) { completion in
+                completion(Data(item.id.uuidString.utf8), nil)
+                return nil
+            }
+            return provider
+        }
+        .onDrop(of: [.historyItem], delegate: HistoryMoveDelegate(target: item.id, app: app))
+        .contextMenu { HistoryItemMenu(item: item) }
+        .help(number.map { "\($0) · \(item.caption)" } ?? item.caption)
     }
 }
 
@@ -332,6 +397,8 @@ private struct JobThumbnail: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // Its number comes with its file.
+        .padding(.bottom, NumberBadge.space)
         .contextMenu {
             Button(job.phase == .queued ? "Remove from Queue" : "Stop") { app.cancel(job) }
         }

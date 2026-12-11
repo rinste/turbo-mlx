@@ -275,6 +275,16 @@ final class MCPServer {
 
     // MARK: JSON-RPC
 
+    /// What the app calls an agent that gave itself this name on connecting (`turbo-mlx-mcp` passes
+    /// it on): the assistants of Settings › Agents by theirs, another by its own, kept to a line.
+    private static func agentName(_ client: String?) -> String {
+        let name = (client ?? "").components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return "An agent" }
+        let known = [("claude-code", "Claude Code"), ("claude code", "Claude Code"), ("claude", "Claude"), ("codex", "Codex"),
+                     ("cursor", "Cursor"), ("windsurf", "Windsurf"), ("gemini", "Gemini CLI")]
+        return known.first { name.lowercased().contains($0.0) }?.1 ?? String(name.prefix(40))
+    }
+
     /// One message: its answer, or nil for a notification or a client's own answer.
     private func handle(_ message: Any) async -> [String: Any]? {
         guard let request = message as? [String: Any] else {
@@ -302,7 +312,8 @@ final class MCPServer {
                 return ["jsonrpc": "2.0", "id": id, "error": ["code": -32602, "message": "Unknown tool: \(params["name"] as? String ?? "(none)")"]]
             }
             guard let app else { return result(MCPTools.failure("Turbo MLX is still starting: try again in a moment.")) }
-            return result(await MCPTools.call(name, params["arguments"] as? [String: Any] ?? [:], app: app, server: self))
+            let client = (params["_meta"] as? [String: Any])?["io.github.rinste.TurboMLX/client"] as? String
+            return result(await MCPTools.call(name, params["arguments"] as? [String: Any] ?? [:], agent: Self.agentName(client), app: app, server: self))
         default:
             return ["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Method not found: \(method)"]]
         }

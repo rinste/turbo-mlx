@@ -2393,6 +2393,58 @@ private struct MemoryRows: View {
 
 // MARK: - Generate
 
+/// Above the progress of a generation an agent asked for: who, what and with which model, since the
+/// controls around it are the user's own and say nothing of it. A click shows it with its settings
+/// in the controls, as one on its tile in the strip does.
+private struct AgentJobRow: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.undoManager) private var undoManager
+    let job: GenerationJob
+    let agent: String
+
+    /// The agent's jobs waiting behind this one.
+    private var queued: Int { app.pendingJobs.count { $0 !== job && $0.agent != nil } }
+
+    private var what: String {
+        let family = job.model.family
+        if family.isUpscaler { return "is upscaling a picture" }
+        switch family.media {
+        case .image: return "is generating an image"
+        case .video: return "is generating a video"
+        case .model3D: return "is generating a 3D object"
+        case .audio: return family.isSong ? "is generating a song" : "is generating a sound"
+        }
+    }
+
+    var body: some View {
+        Button { app.select(job, undoManager: undoManager) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "point.3.connected.trianglepath.dotted")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(agent) \(what)")
+                        .fontWeight(.medium)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text([job.model.shortName, queued > 0 ? "\(queued) more waiting" : "", job.request.prompt]
+                        .filter { !$0.isEmpty }.joined(separator: " · "))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+            .font(.caption)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color.active.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Asked by \(agent) through MCP. Click to see its prompt, model and settings here.")
+    }
+}
+
 /// The model and the main action, under the settings, on a darker tray. The action adapts to what
 /// is missing: engine, model, then generation, with how long that should take.
 private struct GenerateBar: View {
@@ -2405,6 +2457,7 @@ private struct GenerateBar: View {
                 .padding(.bottom, 4)
 
             if let job = app.activeJob {
+                if let agent = job.agent { AgentJobRow(job: job, agent: agent) }
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {

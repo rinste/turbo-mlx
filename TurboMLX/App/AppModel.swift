@@ -628,7 +628,7 @@ final class AppModel {
     /// does with the controls' settings, and an agent's request with its own (`MCPServer`). The
     /// caller has checked `blocker(for:with:)`.
     @discardableResult
-    func enqueue(_ model: ModelDescriptor, with settings: GenerationSettings) -> [GenerationJob] {
+    func enqueue(_ model: ModelDescriptor, with settings: GenerationSettings, agent: String? = nil) -> [GenerationJob] {
         preloadDeclined = false
         var jobs: [GenerationJob] = []
         let isVideo = model.family.media == .video
@@ -688,6 +688,7 @@ final class AppModel {
             let output = isVideo ? history.newVideoURL(seed: seed) : isObject ? history.newObjectURL(seed: seed)
                 : isSound ? history.newSongURL(seed: seed) : history.newImageURL(seed: seed)
             let job = GenerationJob(model: model, request: request, outputURL: output)
+            job.agent = agent
             // Draw Things' times are its own: no plan to count down from.
             job.plan = model.family.runsInEngine ? TimeEstimate.plan(model: model, request: request, history: history.items, models: models) : nil
             queue.append(job)

@@ -76,6 +76,8 @@ final class Bridge: @unchecked Sendable {
     private let lock = NSLock()
     private let output = NSLock()
     private var server: Server?
+    /// The agent's name, as it gave it on connecting: the app shows who is generating.
+    private var client: String?
     /// Where each job's result goes once done (save_to), by job_id.
     private var destinations: [String: URL] = [:]
     private let workingDirectory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
@@ -152,6 +154,8 @@ final class Bridge: @unchecked Sendable {
         switch method {
         case "initialize":
             let asked = params["protocolVersion"] as? String ?? ""
+            let info = params["clientInfo"] as? JSON
+            lock.withLock { client = info?["title"] as? String ?? info?["name"] as? String }
             var result: JSON = [
                 "protocolVersion": versions.contains(asked) ? asked : versions[0],
                 "capabilities": ["tools": ["listChanged": false]],
@@ -192,6 +196,11 @@ final class Bridge: @unchecked Sendable {
         var forwarded = message
         var forwardedParams = params
         forwardedParams["arguments"] = arguments
+        if let client = lock.withLock({ client }) {
+            var meta = params["_meta"] as? JSON ?? [:]
+            meta["io.github.rinste.TurboMLX/client"] = client
+            forwardedParams["_meta"] = meta
+        }
         forwarded["params"] = forwardedParams
 
         guard reachApp() else {
@@ -242,13 +251,14 @@ final class Bridge: @unchecked Sendable {
     }
 
     /// A picture given by its path goes to the app as its bytes (`<key>_data`): the app's sandbox
-    /// could not read it. A job_id is left for the app.
+    /// could not read it. A job_id, or a result's number ("3", "#3"), is left for the app.
     private func inline(_ key: String, in arguments: inout JSON) throws {
-        guard let value = arguments[key] as? String, !value.isEmpty, UUID(uuidString: value) == nil else { return }
+        guard let value = arguments[key] as? String, !value.isEmpty, UUID(uuidString: value) == nil,
+              value.range(of: "^\\s*#?[0-9]+\\s*$", options: .regularExpression) == nil else { return }
         let url = resolve(value)
         // A clip stands for its first frame, which only a clip of the app's own gives (by its job_id).
         guard !["mp4", "mov", "m4v"].contains(url.pathExtension.lowercased()) else {
-            throw Problem(description: "\(key): give a picture; for a clip Turbo MLX made, its job_id.")
+            throw Problem(description: "\(key): give a picture; for a clip Turbo MLX made, its number or job_id.")
         }
         guard FileManager.default.isReadableFile(atPath: url.path) else {
             throw Problem(description: "\(key): there is no file at \(url.path).")
