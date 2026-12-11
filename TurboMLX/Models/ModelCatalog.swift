@@ -95,6 +95,10 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
         }
     }
 
+    /// The families with a LoRA under the model: the engine's (`takesLoRAs`) and Draw Things, whose
+    /// requests name one of the LoRAs downloaded there (over gRPC).
+    var choosesLoRA: Bool { takesLoRAs || self == .drawThings }
+
     /// Files of the model's repository that only the Quality mode needs, downloaded when it is first
     /// chosen: LTX's dev (undistilled) transformer, which its guided first stage runs.
     var qualityFiles: [String] { isLTX ? ["transformer-dev.safetensors"] : [] }

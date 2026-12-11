@@ -161,8 +161,8 @@ nonisolated struct GenerationSettings: Codable, Equatable, Sendable {
     var soundSeconds = 10.0
     /// Draw Things: how far the reference image is changed, 0 to 1 (its Strength).
     var strength = DrawThings.defaultStrength
-    /// The LoRA chosen for each family that takes them (`ModelFamily.takesLoRAs`), by its raw
-    /// value: a LoRA fits one family, so each keeps its own.
+    /// The LoRA chosen for each family that takes them (`ModelFamily.choosesLoRA`), by its raw
+    /// value: a LoRA fits one family, so each keeps its own (Draw Things' a file of its own).
     var loras: [String: LoRAChoice] = [:]
 
     var size: PixelSize {
@@ -213,7 +213,7 @@ nonisolated struct GenerationSettings: Codable, Equatable, Sendable {
     }
 
     func lora(for family: ModelFamily) -> LoRAChoice? {
-        family.takesLoRAs ? loras[family.rawValue] : nil
+        family.choosesLoRA ? loras[family.rawValue] : nil
     }
 
     mutating func setLoRA(_ choice: LoRAChoice?, for family: ModelFamily) {

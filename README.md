@@ -78,7 +78,10 @@ models want more, see the table) and room on the disk for the models you pick.
   on, it appears in the model picker: the prompt, the size, the seed, the reference image (with
   a *Strength*) and, when set, the steps go from here, the model and its other settings are
   those chosen in Draw Things, and the image lands in the history. Over gRPC, with Enable Model
-  Browsing on, each of its models can be picked here and each step shows as it goes. When it
+  Browsing on, each of its models can be picked here and each step shows as it goes, and the
+  *LoRA* row under the model offers the LoRAs downloaded in Draw Things, those made for the
+  model's family, with a strength and their trigger words (a Lightning or Hyper LoRA runs at its
+  few steps, without guidance); over HTTP the LoRAs selected in Draw Things apply. When it
   runs on this Mac and the Mac has less than 64 GB, the app first frees the memory its own
   model holds.
 - **Settings → Apps** shows whether LM Studio and Draw Things answer, and sets their addresses

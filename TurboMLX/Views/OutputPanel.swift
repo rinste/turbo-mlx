@@ -382,6 +382,11 @@ private struct ItemInfoBar: View {
     /// The prompt's scroll bar goes in the bar's margin instead of over the text.
     private static let scrollBarMargin: CGFloat = 12
 
+    /// A LoRA's name: one of Draw Things' as Draw Things names it.
+    private func loraName(_ choice: LoRAChoice) -> String {
+        LocalApp.drawThings.owns(item.modelID) ? LocalAppCatalog.shared.drawThingsLoRA(file: choice.file).name : choice.name
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HeightLimit(maxHeight: Self.promptHeight) {
@@ -397,7 +402,7 @@ private struct ItemInfoBar: View {
                                 .foregroundStyle(.secondary)
                         }
                         if let loras = item.request.loras, !loras.isEmpty {
-                            Text("LoRA: " + loras.map { "\($0.name) \($0.scaleLabel)" }.joined(separator: ", "))
+                            Text("LoRA: " + loras.map { "\(loraName($0)) \($0.scaleLabel)" }.joined(separator: ", "))
                                 .foregroundStyle(.secondary)
                         }
                     }

@@ -124,6 +124,8 @@ private struct ModelSelection: View {
                 // The LoRA goes with the model, right under its picker.
                 if model.family.takesLoRAs {
                     LoRARow(model: model)
+                } else if model.family == .drawThings {
+                    DrawThingsLoRARow(model: model)
                 }
                 // A line limit, not fixedSize: this bar does not scroll, and a text sized for any
                 // width asks for one character per line when the window measures its minimum
@@ -602,15 +604,7 @@ private struct LoRARow: View {
                 LoRAMenu(model: model, add: chooseFile, choose: { message = nil })
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let choice = app.settings.lora(for: model.family) {
-                    Slider(value: scale(of: choice), in: LoRAChoice.scaleRange)
-                        .controlSize(.small)
-                        .frame(width: 96)
-                        .help("How strongly the LoRA applies: 1 as it was trained, less to tone it down, more to push it further.")
-                        .accessibilityLabel("LoRA strength")
-                    Text(choice.scale, format: .number.precision(.fractionLength(2)))
-                        .font(.callout.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(width: 34, alignment: .trailing)
+                    LoRAStrength(choice: choice, family: model.family)
                 }
             }
             caption(state)
@@ -659,16 +653,6 @@ private struct LoRARow: View {
         }
         .font(.caption)
         .lineLimit(2) // in the bar: see ModelSelection
-    }
-
-    private func scale(of choice: LoRAChoice) -> Binding<Double> {
-        Binding {
-            choice.scale
-        } set: { value in
-            var updated = choice
-            updated.scale = (value * 20).rounded() / 20
-            app.settings.setLoRA(updated, for: model.family)
-        }
     }
 
     private func chooseFile() {
@@ -780,6 +764,155 @@ private struct LoRAMenu: View {
         choose()
         let scale = app.settings.lora(for: model.family)?.scale ?? 1
         app.settings.setLoRA(entry.map { LoRAChoice(file: $0.file, scale: scale) }, for: model.family)
+    }
+}
+
+/// How strongly the LoRA chosen for a family applies: a slider and its value.
+private struct LoRAStrength: View {
+    @Environment(AppModel.self) private var app
+    let choice: LoRAChoice
+    let family: ModelFamily
+
+    var body: some View {
+        Slider(value: scale, in: LoRAChoice.scaleRange)
+            .controlSize(.small)
+            .frame(width: 96)
+            .help("How strongly the LoRA applies: 1 as it was trained, less to tone it down, more to push it further.")
+            .accessibilityLabel("LoRA strength")
+        Text(choice.scale, format: .number.precision(.fractionLength(2)))
+            .font(.callout.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .frame(width: 34, alignment: .trailing)
+    }
+
+    private var scale: Binding<Double> {
+        Binding {
+            choice.scale
+        } set: { value in
+            var updated = choice
+            updated.scale = (value * 20).rounded() / 20
+            app.settings.setLoRA(updated, for: family)
+        }
+    }
+}
+
+// MARK: - Draw Things' LoRA
+
+/// The LoRA a model of Draw Things makes the image with, under it. Over gRPC, where each request
+/// names its LoRAs, one of those downloaded in Draw Things (its server lists them with its models)
+/// and how strongly it applies, with the words it was trained on; over HTTP, where the image is
+/// made with the LoRAs selected in Draw Things, those, as its server says them.
+private struct DrawThingsLoRARow: View {
+    @Environment(AppModel.self) private var app
+    let model: ModelDescriptor
+
+    var body: some View {
+        let apps = LocalAppCatalog.shared
+        let choice = app.drawThingsLoRA(for: model)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                // As wide as "Model:" above, so the two pickers start together.
+                ZStack(alignment: .leading) {
+                    Text("Model:").hidden()
+                    Text("LoRA:")
+                }
+                if apps.drawThingsProtocol == .grpc {
+                    DrawThingsLoRAMenu(model: model)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let choice {
+                        LoRAStrength(choice: choice, family: .drawThings)
+                    }
+                } else {
+                    Text(selectedThere)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .help("Over HTTP, Draw Things makes the image with the LoRAs selected in it. Turn its API Server to gRPC to choose one here.")
+                }
+            }
+            if let choice {
+                caption(choice)
+            }
+        }
+    }
+
+    /// "As set in Draw Things", with the LoRAs its HTTP server says are selected.
+    private var selectedThere: String {
+        let apps = LocalAppCatalog.shared
+        let selected = apps.drawThingsSelectedLoRAs.map { "\(apps.drawThingsLoRA(file: $0.file).name) \($0.scaleLabel)" }
+        return selected.isEmpty ? "As set in Draw Things" : selected.joined(separator: ", ") + " · as set in Draw Things"
+    }
+
+    @ViewBuilder
+    private func caption(_ choice: LoRAChoice) -> some View {
+        let apps = LocalAppCatalog.shared
+        let lora = apps.drawThingsLoRA(file: choice.file)
+        Group {
+            if apps.drawThingsLists, !apps.drawThingsLoRAs.contains(where: { $0.file == choice.file }) {
+                Label("Draw Things doesn’t list it now.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            } else if let own = apps.drawThingsModel(of: model.id), lora.fits(own) == false {
+                Label("Made for \(apps.drawThingsFamily(lora.version) ?? "another model"), not this model.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            } else if !lora.triggerWords.isEmpty {
+                TriggerWords(words: lora.triggerWords)
+            }
+        }
+        .font(.caption)
+        .lineLimit(2) // in the bar: see ModelSelection
+    }
+}
+
+/// The picker of Draw Things' LoRAs: None, those made for the model's family (or that do not say),
+/// those for other families (shown with their family, not chosen).
+private struct DrawThingsLoRAMenu: View {
+    @Environment(AppModel.self) private var app
+    let model: ModelDescriptor
+
+    var body: some View {
+        let apps = LocalAppCatalog.shared
+        let current = app.settings.lora(for: .drawThings)
+        let own = apps.drawThingsModel(of: model.id)
+        let loras = apps.drawThingsLoRAs
+        let usable = loras.filter { own.map($0.fits) != false }
+        let others = loras.filter { own.map($0.fits) == false }
+        Menu {
+            Toggle("None", isOn: Binding(get: { current == nil }, set: { if $0 { select(nil) } }))
+            if loras.isEmpty {
+                Divider()
+                Text(apps.drawThingsLists ? "No LoRA downloaded in Draw Things" : "Draw Things lists its LoRAs with Enable Model Browsing on")
+            }
+            if !usable.isEmpty {
+                Divider()
+                ForEach(usable, id: \.file) { lora in
+                    Toggle(isOn: Binding(get: { current?.file == lora.file }, set: { if $0 { select(lora) } })) {
+                        Text(lora.name)
+                    }
+                }
+            }
+            if !others.isEmpty {
+                Section("For Other Models") {
+                    ForEach(others, id: \.file) { lora in
+                        Text("\(lora.name) · \(apps.drawThingsFamily(lora.version) ?? "")")
+                    }
+                }
+            }
+        } label: {
+            Text(current.map { apps.drawThingsLoRA(file: $0.file).name } ?? "None")
+                .foregroundStyle(current == nil ? .secondary : .primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .help("A LoRA adds what it was trained on (a person, an object, a style) to the model’s images. These are the LoRAs downloaded in Draw Things: import more there.")
+        .accessibilityLabel("LoRA")
+    }
+
+    /// Chooses a LoRA: at the strength already set here, or at the one Draw Things gives it.
+    private func select(_ lora: DrawThingsLoRA?) {
+        let scale = app.settings.lora(for: .drawThings)?.scale
+            ?? lora?.weight.map { min(max($0, LoRAChoice.scaleRange.lowerBound), LoRAChoice.scaleRange.upperBound) } ?? 1
+        app.settings.setLoRA(lora.map { LoRAChoice(file: $0.file, scale: scale) }, for: .drawThings)
     }
 }
 
@@ -1963,9 +2096,11 @@ private struct StepsRow: View {
 
     /// Draw Things: its own steps unless a number is chosen.
     private var drawThingsSteps: some View {
-        let own = LocalAppCatalog.shared.drawThingsOwnSampling(of: model.id)?.steps
+        let apps = LocalAppCatalog.shared
+        let own = apps.drawThingsOwnSampling(of: model.id, loras: settings.lora(for: .drawThings).map { [$0] } ?? [])?.steps
+        let plain = apps.drawThingsOwnSampling(of: model.id)?.steps
         return Picker(selection: $settings.steps) {
-            Text(DrawThings.stepsAsSet(own: own)).tag(0)
+            Text(DrawThings.stepsAsSet(own: own, forLoRA: own != plain)).tag(0)
             Divider()
             ForEach(DrawThings.stepChoices, id: \.self) { Text(verbatim: "\($0)").tag($0) }
             if settings.steps > 0, !DrawThings.stepChoices.contains(settings.steps) {
@@ -2248,7 +2383,7 @@ private struct GenerateBar: View {
             wideButton("Downloading\(percent)", systemImage: "arrow.down.circle") {}
                 .disabled(true)
         case .noModel, .missingReference, .emptyPrompt, .emptyLyrics, .upscaleTooLarge, .notEnoughMemory, .loraMissing, .loraMismatch,
-             .appNotRunning, .writingPrompt:
+             .drawThingsLoRA, .appNotRunning, .writingPrompt:
             wideButton(generateTitle, systemImage: generateSymbol, note: note) {}
                 .disabled(true)
         case nil:

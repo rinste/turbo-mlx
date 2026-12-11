@@ -9,9 +9,9 @@ nonisolated enum DrawThings {
     static let modelId = LocalApp.drawThings.prefix + "current"
 
     /// The steps when none are set here: Draw Things' own over HTTP, the model family's (`own`) over
-    /// gRPC, where the request tells everything.
-    static func stepsAsSet(own: Int?) -> String {
-        own.map { "Default (\($0), the model’s own)" } ?? "Default (as set in Draw Things)"
+    /// gRPC, where the request tells everything, or those of a LoRA that makes the picture in a few.
+    static func stepsAsSet(own: Int?, forLoRA: Bool = false) -> String {
+        own.map { "Default (\($0), \(forLoRA ? "for the LoRA" : "the model’s own"))" } ?? "Default (as set in Draw Things)"
     }
 
     /// The steps offered under Advanced; none chosen (0), as set in Draw Things.
@@ -58,6 +58,27 @@ nonisolated enum DrawThings {
         guard !words.isEmpty else { return file }
         return words.joined(separator: " ") + (bits.map { " (\($0))" } ?? "")
     }
+
+    /// A LoRA's name from its file's, where Draw Things' list gives none: as a model's, without
+    /// the word LoRA ("detail_tweaker_lora_f16.ckpt" is "Detail Tweaker").
+    static func loraName(_ file: String) -> String {
+        var stem = file
+        for ending in [".ckpt", ".safetensors"] where stem.lowercased().hasSuffix(ending) { stem = String(stem.dropLast(ending.count)) }
+        let words = stem.split(whereSeparator: { "_- ".contains($0) }).filter { $0.lowercased() != "lora" }
+        return words.isEmpty ? file : modelName(words.joined(separator: "_"))
+    }
+
+    /// The families of models Draw Things' list names, by their version, as they are known.
+    static let families: [String: String] = [
+        "v1": "SD 1.5", "v2": "SD 2", "sdxl_base_v0.9": "SDXL", "sdxl_refiner_v0.9": "SDXL Refiner", "ssd_1b": "SSD-1B", "sd3": "SD3",
+        "sd3_large": "SD3 Large", "flux1": "FLUX.1", "flux2": "FLUX.2", "z_image": "Z Image", "qwen_image": "Qwen Image", "hidream_i1": "HiDream I1",
+        "pixart": "PixArt", "auraflow": "AuraFlow", "ltx2": "LTX-2", "ltx2.3": "LTX-2.3", "wan_v2.1_1.3b": "Wan 2.1 1.3B", "wan_v2.1_14b": "Wan 2.1 14B",
+        "wan_v2.2_5b": "Wan 2.2 5B", "hunyuan_video": "Hunyuan Video", "svd_i2v": "SVD",
+    ]
+
+    /// What a run says when it was asked over gRPC with a LoRA and Draw Things answers over HTTP
+    /// now, where the request cannot name one.
+    static let loraOverHTTP = "Draw Things answers over HTTP now, where it uses the LoRAs selected in it: generate again to make the image that way, or turn its API Server back to gRPC."
 
     /// The words of a model's file written as they are known.
     private static let written: [String: String] = [
@@ -127,6 +148,11 @@ nonisolated struct DrawThingsRequest: Sendable {
     var strength: Double?
     /// The model's file, for a model named (gRPC); nil for the one selected in Draw Things.
     var serverModel: String?
+    /// The LoRAs, each a file of Draw Things' and its strength (gRPC only: over HTTP, those
+    /// selected in Draw Things).
+    var loras: [LoRAChoice] = []
+    /// The guidance; nil, the model family's (gRPC) or as set in Draw Things (HTTP).
+    var guidance: Float?
 }
 
 /// What Draw Things says while it works, over gRPC (nothing, over HTTP).
@@ -215,6 +241,7 @@ enum DrawThingsRun {
             serverModel: DrawThings.file(of: job.model.id)
         )
         if let reference = request.referenceImage { drawRequest.images = [HistoryStore.referenceURL(reference)] }
+        drawRequest.loras = request.loras ?? []
         // The protocol its server answered with just now: gRPC is told the model in each request
         // (the one chosen, or the one last seen selected there), HTTP has the one selected there.
         var transport: any DrawThingsTransport = DrawThingsHTTP()
@@ -224,9 +251,15 @@ enum DrawThingsRun {
             guard !apps.drawThingsNeedsSecret else { return .failed(DrawThings.refusedCall) }
             guard let file = drawRequest.serverModel ?? apps.drawThingsModel else { return .failed(DrawThings.noModelNamed) }
             let model = apps.drawThingsModel(file: file)
+            // The family's sampling, or a LoRA's that makes the picture in a few steps.
+            let sampling = apps.drawThingsSampling(of: model, loras: drawRequest.loras)
+            if drawRequest.steps <= 0 { drawRequest.steps = sampling.steps }
+            drawRequest.guidance = sampling.guidance
+            steps = drawRequest.steps
             transport = DrawThingsGRPC(model: model, secret: apps.secret(of: app))
             server = calls
-            if steps <= 0 { steps = DrawThingsSampling.of(file: model.file, version: model.version).steps }
+        } else if !drawRequest.loras.isEmpty {
+            return .failed(DrawThings.loraOverHTTP)
         }
         let began = Date()
         do {

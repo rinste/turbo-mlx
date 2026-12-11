@@ -36,6 +36,9 @@ final class AppModel {
         /// The LoRA chosen for the model is not in the library any more, or not for this model.
         case loraMissing(String)
         case loraMismatch(String, base: String)
+        /// The LoRA chosen for a model of Draw Things is not among those it lists, or not for the
+        /// model: what to do about it.
+        case drawThingsLoRA(String)
         /// The generation should need more memory than this Mac can give (`MemoryEstimate`):
         /// about `needed` GB, and what would bring it within reach.
         case notEnoughMemory(needed: Int, remedy: String)
@@ -57,6 +60,7 @@ final class AppModel {
             case .qualityDownloading: "Waiting for the Quality files to download."
             case .loraMissing(let name): "The LoRA \(name) is no longer among your LoRAs: add it again, or choose None."
             case .loraMismatch(let name, let base): "The LoRA \(name) is for \(base), not this model: choose another one, or None."
+            case .drawThingsLoRA(let why): why
             case .notEnoughMemory(let needed, let remedy):
                 "Needs about \(needed) GB of memory, more than this Mac’s \(MemoryEstimate.installed) GB can give: \(remedy)."
             case .appNotRunning(let app): app.unreachable(at: LocalAppCatalog.shared.address(of: app))
@@ -484,6 +488,8 @@ final class AppModel {
         if promptWriter.isWriting { return .writingPrompt }
         if !model.family.runsInEngine {
             if !isInstalled(model) { return .appNotRunning(.drawThings) }
+            if let choice = drawThingsLoRA(for: model),
+               let why = LocalAppCatalog.shared.drawThingsLoRARefusal(choice, modelID: model.id) { return .drawThingsLoRA(why) }
             return model.family.takesPrompt && settings.trimmedPrompt.isEmpty ? .emptyPrompt : nil
         }
         if downloads.isDownloading(model) { return .modelDownloading }
@@ -525,10 +531,17 @@ final class AppModel {
     }
 
     func loraState(for model: ModelDescriptor) -> LoRAState {
-        guard let choice = settings.lora(for: model.family) else { return .none }
+        guard model.family.takesLoRAs, let choice = settings.lora(for: model.family) else { return .none }
         guard let entry = loraLibrary.entry(choice.file) else { return .missing(choice) }
         if let base = entry.info?.base, base.fits(model) == false { return .mismatch(choice, base) }
         return .ready(choice, entry)
+    }
+
+    /// The LoRA a generation on a model of Draw Things names: the one chosen, over gRPC, where each
+    /// request says its LoRAs (over HTTP those selected in Draw Things apply).
+    func drawThingsLoRA(for model: ModelDescriptor) -> LoRAChoice? {
+        guard model.family == .drawThings, LocalAppCatalog.shared.drawThingsProtocol == .grpc else { return nil }
+        return settings.lora(for: .drawThings)
     }
 
     /// A generation this Mac cannot hold: the engine would run out of memory and die with it, so
@@ -610,7 +623,7 @@ final class AppModel {
                 upscale: upscales ? settings.upscale : nil,
                 softness: upscales ? settings.softness : nil,
                 halfPrecision: model.family.supportsHalfPrecision && settings.halfPrecision ? true : nil,
-                loras: settings.lora(for: model.family).map { [$0] },
+                loras: (model.family.takesLoRAs ? settings.lora(for: model.family) : drawThingsLoRA(for: model)).map { [$0] },
                 quality: quality ? true : nil
             )
             if model.family == .drawThings, request.referenceImage != nil {
@@ -1072,7 +1085,7 @@ final class AppModel {
             updated.halfPrecision = request.halfPrecision ?? false
         }
         // And the LoRA: the generation's, or none, for a family that takes them.
-        if let family = model?.family, family.takesLoRAs {
+        if let family = model?.family, family.choosesLoRA {
             updated.setLoRA(request.loras?.first, for: family)
         }
         return (updated, model?.id ?? selectedModelID)

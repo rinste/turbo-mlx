@@ -60,6 +60,7 @@ nonisolated enum LocalApp: String, CaseIterable, Identifiable, Sendable {
     fileprivate var addressKey: String { "apps.\(rawValue).address" }
     fileprivate var seenKey: String { "apps.\(rawValue).seen" }
     fileprivate var listKey: String { "apps.\(rawValue).models" }
+    fileprivate var lorasKey: String { "apps.\(rawValue).loras" }
 }
 
 /// The two ways Draw Things' API server answers, one at a time, as chosen in its settings: HTTP
@@ -175,6 +176,11 @@ final class LocalAppCatalog {
     /// The models Draw Things' gRPC server lists as downloaded (Enable Model Browsing on); the
     /// last seen while it is off, or while it lists none.
     private(set) var drawThingsModels: [DrawThingsModel] = []
+    /// The LoRAs Draw Things' gRPC server lists with its models; the last seen while it is off.
+    private(set) var drawThingsLoRAs: [DrawThingsLoRA] = []
+    /// The LoRAs selected in Draw Things, as its HTTP server said them last (over HTTP the picture
+    /// is made with them).
+    private(set) var drawThingsSelectedLoRAs: [LoRAChoice] = []
     /// The gRPC server listed its models when last asked.
     private(set) var drawThingsLists = false
     /// The gRPC server wants a shared secret, and Settings has none, or another.
@@ -194,6 +200,9 @@ final class LocalAppCatalog {
         drawThingsModel = kept.string(forKey: LocalApp.drawThings.seenKey)
         if let data = kept.data(forKey: LocalApp.drawThings.listKey), let seen = try? JSONDecoder().decode([DrawThingsModel].self, from: data) {
             drawThingsModels = seen
+        }
+        if let data = kept.data(forKey: LocalApp.drawThings.lorasKey), let seen = try? JSONDecoder().decode([DrawThingsLoRA].self, from: data) {
+            drawThingsLoRAs = seen
         }
         // A server started meanwhile shows up when the app comes back to the front.
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
@@ -258,13 +267,59 @@ final class LocalAppCatalog {
         drawThingsModels.first { $0.file == file } ?? DrawThingsModel(file: file, name: DrawThings.modelName(file), version: nil)
     }
 
+    /// The model a generation on `modelID` is made with over gRPC: the one it names, or the one
+    /// last seen selected in Draw Things; nil while none is known.
+    func drawThingsModel(of modelID: String) -> DrawThingsModel? {
+        (DrawThings.file(of: modelID) ?? drawThingsModel).map { drawThingsModel(file: $0) }
+    }
+
     /// How a model of Draw Things is sampled where nothing is set here: over gRPC, where each request
-    /// tells everything, as its family is usually run; over HTTP nothing is told and Draw Things runs
-    /// as it is set there (nil), as with no model known to name.
-    func drawThingsOwnSampling(of modelID: String) -> DrawThingsSampling? {
-        guard drawThingsProtocol == .grpc, let file = DrawThings.file(of: modelID) ?? drawThingsModel else { return nil }
-        let model = drawThingsModel(file: file)
-        return DrawThingsSampling.of(file: model.file, version: model.version)
+    /// tells everything, as its family is usually run (or as a LoRA of `loras` that makes the
+    /// picture in a few steps asks); over HTTP nothing is told and Draw Things runs as it is set
+    /// there (nil), as with no model known to name.
+    func drawThingsOwnSampling(of modelID: String, loras: [LoRAChoice] = []) -> DrawThingsSampling? {
+        guard drawThingsProtocol == .grpc, let model = drawThingsModel(of: modelID) else { return nil }
+        return drawThingsSampling(of: model, loras: loras)
+    }
+
+    /// How `model` is sampled over gRPC with `loras`: as its family is usually run; with a LoRA
+    /// that makes the picture in a few steps (Lightning, Hyper, "4-Step"), distilled to run
+    /// without guidance, at guidance 1 (FLUX's is the model's own, read by it, and stays) and at
+    /// the steps its name says.
+    func drawThingsSampling(of model: DrawThingsModel, loras: [LoRAChoice]) -> DrawThingsSampling {
+        var sampling = DrawThingsSampling.of(file: model.file, version: model.version)
+        if let fast = loras.map({ drawThingsLoRA(file: $0.file) }).first(where: \.speedsUp) {
+            if let steps = fast.steps { sampling.steps = steps }
+            if model.version?.hasPrefix("flux") != true { sampling.guidance = 1 }
+        }
+        return sampling
+    }
+
+    // MARK: Draw Things' LoRAs
+
+    /// A LoRA of Draw Things by its file: as its server listed it, or by its file's name alone.
+    func drawThingsLoRA(file: String) -> DrawThingsLoRA {
+        drawThingsLoRAs.first { $0.file == file } ?? DrawThingsLoRA(file: file, name: DrawThings.loraName(file), version: nil)
+    }
+
+    /// The name of the models' family a version of Draw Things' list stands for: as known, else
+    /// the name of a model it lists of that family, else the version as it is written.
+    func drawThingsFamily(_ version: String?) -> String? {
+        guard let version, !version.isEmpty else { return nil }
+        return DrawThings.families[version] ?? drawThingsModels.first { $0.version == version }?.name ?? version
+    }
+
+    /// Why the LoRA chosen for a generation on `modelID` cannot go to Draw Things: its gRPC server,
+    /// which lists its LoRAs, does not list it; or it was made for another family of models.
+    func drawThingsLoRARefusal(_ choice: LoRAChoice, modelID: String) -> String? {
+        let lora = drawThingsLoRA(file: choice.file)
+        if drawThingsLists, !drawThingsLoRAs.contains(where: { $0.file == lora.file }) {
+            return "Draw Things doesn’t have the LoRA \(lora.name) any more: choose another one, or None."
+        }
+        if let model = drawThingsModel(of: modelID), lora.fits(model) == false {
+            return "The LoRA \(lora.name) is for \(drawThingsFamily(lora.version) ?? "another model"), not \(model.name): choose another one, or None."
+        }
+        return nil
     }
 
     // MARK: Asking the servers
@@ -323,6 +378,12 @@ final class LocalAppCatalog {
                     drawThingsModel = model
                     kept.set(model, forKey: app.seenKey)
                 }
+                // And the LoRAs selected there, each its file and its weight.
+                let selected = (settings["loras"] as? [[String: Any]] ?? []).compactMap { entry -> LoRAChoice? in
+                    guard let file = entry["file"] as? String, !file.isEmpty else { return nil }
+                    return LoRAChoice(file: file, scale: (entry["weight"] as? NSNumber)?.doubleValue ?? 1)
+                }
+                if selected != drawThingsSelectedLoRAs { drawThingsSelectedLoRAs = selected }
                 drawThingsProtocol = .http
                 drawThingsCalls = nil
                 drawThingsNeedsSecret = false
@@ -338,6 +399,11 @@ final class LocalAppCatalog {
                 if !hello.models.isEmpty, hello.models != drawThingsModels {
                     drawThingsModels = hello.models
                     kept.set(try? JSONEncoder().encode(hello.models), forKey: app.listKey)
+                }
+                // Its LoRAs come with its models: none listed with them is none there.
+                if !hello.models.isEmpty, hello.loras != drawThingsLoRAs {
+                    drawThingsLoRAs = hello.loras
+                    kept.set(try? JSONEncoder().encode(hello.loras), forKey: app.lorasKey)
                 }
                 return set(.reachable, for: app)
             }

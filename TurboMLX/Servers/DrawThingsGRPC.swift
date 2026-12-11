@@ -20,6 +20,47 @@ nonisolated struct DrawThingsModel: Equatable, Codable, Sendable {
     var modelId: String { LocalApp.drawThings.prefix + file }
 }
 
+/// A LoRA Draw Things' gRPC server lists as downloaded there: its file, its name as Draw Things
+/// writes it, the family of models it was made for (a model's `version`: "flux1", "z_image"…), the
+/// words it was trained on (`prefix`), the strength Draw Things gives it unless told another, and
+/// whether Draw Things counts it among those that make the picture in a few steps (`consistency`).
+nonisolated struct DrawThingsLoRA: Equatable, Codable, Sendable {
+    var file: String
+    var name: String
+    var version: String?
+    var prefix: String? = nil
+    var weight: Double? = nil
+    var consistency: Bool? = nil
+
+    /// It makes the model reach its picture in a few steps, distilled to run without guidance:
+    /// Lightning, Hyper, LCM, one whose name says its steps ("4-Step"), or one Draw Things lists
+    /// as a consistency model.
+    var speedsUp: Bool {
+        let words = Set("\(name) \(file)".lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        return consistency == true || steps != nil || !words.isDisjoint(with: ["lightning", "hyper", "lcm"])
+    }
+
+    /// The steps its name says it makes the picture in ("4-Step", "8_step", "4 steps").
+    var steps: Int? {
+        for text in [name, file] {
+            guard let found = text.range(of: #"(\d{1,2})[ _-]?steps?(?![a-z])"#, options: [.regularExpression, .caseInsensitive]) else { continue }
+            if let n = Int(text[found].prefix { $0.isNumber }), (1...16).contains(n) { return n }
+        }
+        return nil
+    }
+
+    /// The words to put in a prompt: its `prefix`, split at its commas.
+    var triggerWords: [String] {
+        (prefix ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    /// Made for the model's family: nil where either does not say.
+    func fits(_ model: DrawThingsModel) -> Bool? {
+        guard let mine = version, !mine.isEmpty, let theirs = model.version, !theirs.isEmpty else { return nil }
+        return mine == theirs
+    }
+}
+
 /// The messages' fields as protobuf lays them on the wire, written and read by hand: a number
 /// (varint) or a run of bytes (a text, a nested message), each after its field's number.
 nonisolated enum ProtoWire {
@@ -96,7 +137,7 @@ nonisolated enum ProtoWire {
 
 /// One table of a FlatBuffer, the form Draw Things' generation settings travel in: each field at
 /// its slot (its place in the settings' list), those left out taking the list's own defaults.
-/// Laid out forwards: where the table is, the slots' places, the table, then its texts.
+/// Laid out forwards: where the table is, the slots' places, the table, then its texts and lists.
 nonisolated enum FlatTable {
     enum Value: Equatable {
         case u8(UInt8)
@@ -104,20 +145,32 @@ nonisolated enum FlatTable {
         case u32(UInt32)
         case f32(Float)
         case text(String)
+        /// A list of tables, each of `slots` fields (Draw Things' LoRAs).
+        case tables([[Int: Value]], slots: Int)
 
         fileprivate var size: Int {
             switch self {
             case .u8: return 1
             case .u16: return 2
-            case .u32, .f32, .text: return 4
+            case .u32, .f32, .text, .tables: return 4
             }
         }
     }
 
     static func build(_ fields: [Int: Value], slots: Int) -> Data {
+        // The table laid at 4, after where it begins.
+        let (bytes, tableAt) = lay(fields, slots: slots)
+        var out = Data()
+        withUnsafeBytes(of: UInt32(4 + tableAt).littleEndian) { out.append(contentsOf: $0) }
+        out.append(contentsOf: bytes)
+        return out
+    }
+
+    /// A table on its own, on a multiple of 4: its slots' list, the table, and what its fields
+    /// point to after it (texts, lists and their tables), with where the table begins.
+    private static func lay(_ fields: [Int: Value], slots: Int) -> (bytes: [UInt8], tableAt: Int) {
         let slotsLength = 4 + 2 * slots
-        let slotsAt = 4
-        let tableAt = (slotsAt + slotsLength + 3) & ~3
+        let tableAt = (slotsLength + 3) & ~3
         // The largest first, so that each lands on a multiple of its size.
         let ordered = fields.sorted { ($0.value.size, $1.key) > ($1.value.size, $0.key) }
         var place: [Int: Int] = [:]
@@ -128,42 +181,47 @@ nonisolated enum FlatTable {
             end += value.size
         }
         let tableLength = (end + 3) & ~3
-        var table = [UInt8](repeating: 0, count: tableLength)
-        var texts = [UInt8]()
-        func put<T: FixedWidthInteger>(_ value: T, at offset: Int) {
-            withUnsafeBytes(of: value.littleEndian) { bytes in
-                for (i, byte) in bytes.enumerated() { table[offset + i] = byte }
+        var out = [UInt8](repeating: 0, count: tableAt + tableLength)
+        func put<T: FixedWidthInteger>(_ value: T, at offset: Int, in bytes: inout [UInt8]) {
+            withUnsafeBytes(of: value.littleEndian) { raw in
+                for (i, byte) in raw.enumerated() { bytes[offset + i] = byte }
             }
         }
-        put(Int32(tableAt - slotsAt), at: 0)
+        put(UInt16(slotsLength), at: 0, in: &out)
+        put(UInt16(tableLength), at: 2, in: &out)
+        for slot in 0..<slots { put(UInt16(place[slot] ?? 0), at: 4 + 2 * slot, in: &out) }
+        put(Int32(tableAt), at: tableAt, in: &out)
+        func pad() { while out.count % 4 != 0 { out.append(0) } }
         for (slot, value) in ordered {
-            let at = place[slot]!
+            let at = tableAt + place[slot]!
             switch value {
-            case .u8(let v): put(v, at: at)
-            case .u16(let v): put(v, at: at)
-            case .u32(let v): put(v, at: at)
-            case .f32(let v): put(v.bitPattern, at: at)
+            case .u8(let v): put(v, at: at, in: &out)
+            case .u16(let v): put(v, at: at, in: &out)
+            case .u32(let v): put(v, at: at, in: &out)
+            case .f32(let v): put(v.bitPattern, at: at, in: &out)
             case .text(let text):
                 // A text: its length, its bytes, a zero; the field holds how far ahead it is.
-                let textAt = tableAt + tableLength + texts.count
+                put(UInt32(out.count - at), at: at, in: &out)
                 let raw = [UInt8](text.utf8)
-                withUnsafeBytes(of: UInt32(raw.count).littleEndian) { texts.append(contentsOf: $0) }
-                texts.append(contentsOf: raw)
-                texts.append(0)
-                while texts.count % 4 != 0 { texts.append(0) }
-                put(UInt32(textAt - (tableAt + at)), at: at)
+                withUnsafeBytes(of: UInt32(raw.count).littleEndian) { out.append(contentsOf: $0) }
+                out.append(contentsOf: raw)
+                out.append(0)
+                pad()
+            case .tables(let tables, let inner):
+                // A list: how many, then how far ahead each table is from its own place in it.
+                put(UInt32(out.count - at), at: at, in: &out)
+                withUnsafeBytes(of: UInt32(tables.count).littleEndian) { out.append(contentsOf: $0) }
+                let listAt = out.count
+                out.append(contentsOf: [UInt8](repeating: 0, count: 4 * tables.count))
+                for (i, table) in tables.enumerated() {
+                    let (bytes, innerAt) = lay(table, slots: inner)
+                    let start = out.count
+                    out.append(contentsOf: bytes)
+                    put(UInt32(start + innerAt - (listAt + 4 * i)), at: listAt + 4 * i, in: &out)
+                }
             }
         }
-        var out = Data()
-        func append<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { out.append(contentsOf: $0) } }
-        append(UInt32(tableAt))
-        append(UInt16(slotsLength))
-        append(UInt16(tableLength))
-        for slot in 0..<slots { append(UInt16(place[slot] ?? 0)) }
-        while out.count < tableAt { out.append(0) }
-        out.append(contentsOf: table)
-        out.append(contentsOf: texts)
-        return out
+        return (out, tableAt)
     }
 
     /// Reads a table back, field by field: nil for one left out.
@@ -173,10 +231,15 @@ nonisolated enum FlatTable {
         private let slotsAt: Int
 
         init?(_ data: Data) {
-            bytes = [UInt8](data)
+            let bytes = [UInt8](data)
             guard bytes.count >= 8 else { return nil }
-            tableAt = Int(FlatTable.Reader.load(UInt32.self, bytes, 0))
-            guard tableAt + 4 <= bytes.count else { return nil }
+            self.init(bytes, at: Int(FlatTable.Reader.load(UInt32.self, bytes, 0)))
+        }
+
+        private init?(_ bytes: [UInt8], at tableAt: Int) {
+            self.bytes = bytes
+            self.tableAt = tableAt
+            guard tableAt >= 0, tableAt + 4 <= bytes.count else { return nil }
             slotsAt = tableAt - Int(Int32(bitPattern: FlatTable.Reader.load(UInt32.self, bytes, tableAt)))
             guard slotsAt >= 0, slotsAt + 4 <= bytes.count else { return nil }
         }
@@ -205,6 +268,19 @@ nonisolated enum FlatTable {
             let length = Int(Reader.load(UInt32.self, bytes, textAt))
             guard textAt + 4 + length <= bytes.count else { return nil }
             return String(decoding: bytes[(textAt + 4)..<(textAt + 4 + length)], as: UTF8.self)
+        }
+
+        /// A list of tables; nil for none.
+        func tables(_ slot: Int) -> [Reader]? {
+            guard let at = place(slot) else { return nil }
+            let listAt = at + Int(Reader.load(UInt32.self, bytes, at))
+            guard listAt + 4 <= bytes.count else { return nil }
+            let count = Int(Reader.load(UInt32.self, bytes, listAt))
+            guard listAt + 4 + 4 * count <= bytes.count else { return nil }
+            return (0..<count).compactMap { i in
+                let entry = listAt + 4 + 4 * i
+                return Reader(bytes, at: entry + Int(Reader.load(UInt32.self, bytes, entry)))
+            }
         }
     }
 }
@@ -375,6 +451,8 @@ nonisolated struct DrawThingsGRPC: DrawThingsTransport {
         var needsSecret = false
         /// The models downloaded there, with Enable Model Browsing on; none without.
         var models: [DrawThingsModel] = []
+        /// The LoRAs downloaded there, listed with the models.
+        var loras: [DrawThingsLoRA] = []
     }
 
     /// Where the gRPC server may be, from the address in Settings: the same host over TLS, at the
@@ -396,7 +474,10 @@ nonisolated struct DrawThingsGRPC: DrawThingsTransport {
                 for (field, value) in ProtoWire.fields(reply) {
                     switch (field, value) {
                     case (3, .bytes(let override)):
-                        for case (1, .bytes(let json)) in ProtoWire.fields(override) { hello.models = models(json) }
+                        for (part, inner) in ProtoWire.fields(override) {
+                            guard case .bytes(let json) = inner else { continue }
+                            if part == 1 { hello.models = models(json) } else if part == 2 { hello.loras = loras(json) }
+                        }
                     case (4, .number(let missing)):
                         hello.needsSecret = missing != 0
                     default:
@@ -420,22 +501,45 @@ nonisolated struct DrawThingsGRPC: DrawThingsTransport {
         }
     }
 
+    /// The LoRAs of the server's list, each with a file, in the list's order: its strength is an
+    /// object (`value`, `lower_bound`, `upper_bound`), the value left out where it has none; those
+    /// it marks deprecated are left out.
+    static func loras(_ json: Data) -> [DrawThingsLoRA] {
+        guard let list = (try? JSONSerialization.jsonObject(with: json)) as? [Any] else { return [] }
+        var seen = Set<String>()
+        return list.compactMap { entry in
+            guard let entry = entry as? [String: Any], let file = entry["file"] as? String, !file.isEmpty, seen.insert(file).inserted,
+                  entry["deprecated"] as? Bool != true else { return nil }
+            let name = (entry["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? DrawThings.loraName(file)
+            let weight = ((entry["weight"] as? [String: Any])?["value"] as? NSNumber)?.doubleValue ?? (entry["weight"] as? NSNumber)?.doubleValue
+            return DrawThingsLoRA(file: file, name: name, version: (entry["version"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                                  prefix: (entry["prefix"] as? String).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 },
+                                  weight: weight, consistency: entry["is_consistency_model"] as? Bool == true ? true : nil)
+        }
+    }
+
     // MARK: A picture
 
     /// The settings a request goes with: the image's size, seed and steps, the model's file and the
-    /// way its family is sampled (`DrawThingsSampling`), one picture; the rest by the list's defaults.
+    /// way its family is sampled (`DrawThingsSampling`), the LoRAs, one picture; the rest by the
+    /// list's defaults.
     static func settings(_ request: DrawThingsRequest, model: DrawThingsModel) -> (table: Data, steps: Int) {
         let sampling = DrawThingsSampling.of(file: model.file, version: model.version)
         let steps = request.steps > 0 ? request.steps : sampling.steps
         let strength = request.images.isEmpty ? 1 : Float(request.strength ?? defaultStrength)
-        let fields: [Int: FlatTable.Value] = [
+        var fields: [Int: FlatTable.Value] = [
             1: .u16(UInt16(clamping: request.width / 64)), 2: .u16(UInt16(clamping: request.height / 64)),
-            3: .u32(UInt32(truncatingIfNeeded: request.seed)), 4: .u32(UInt32(steps)), 5: .f32(sampling.guidance), 6: .f32(strength),
+            3: .u32(UInt32(truncatingIfNeeded: request.seed)), 4: .u32(UInt32(steps)), 5: .f32(request.guidance ?? sampling.guidance), 6: .f32(strength),
             7: .text(model.file), 8: .u8(sampling.sampler), 9: .u32(1), 10: .u32(1),
             // The seed read the way Draw Things reads it by default (Scale Alike), one frame, a soft mask's edge.
             17: .u8(2), 21: .f32(1.5), 46: .u32(1),
             49: .f32(sampling.shift), 71: .u8(sampling.shiftBySize ? 1 : 0),
         ]
+        // The LoRAs, each its file there and its strength, on the whole model (the list's field 20:
+        // a table of its file, its weight and its mode, the mode left to its default).
+        if !request.loras.isEmpty {
+            fields[20] = .tables(request.loras.map { [0: .text($0.file), 1: .f32(Float($0.scale))] }, slots: 3)
+        }
         return (FlatTable.build(fields, slots: settingsSlots), steps)
     }
 
