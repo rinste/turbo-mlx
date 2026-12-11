@@ -90,6 +90,15 @@ codesign -d --entitlements - "$APP/Contents/MacOS/turbo-engine" 2>/dev/null | gr
   print -u2 "turbo-engine is not signed with Engine/turbo-engine.entitlements: the sandboxed app could not start it"
   exit 1
 }
+# The agents' MCP helper runs outside the sandbox, started by the agent: no entitlements at all.
+[[ -x "$APP/Contents/MacOS/turbo-mlx-mcp" ]] || {
+  print -u2 "turbo-mlx-mcp is missing from the app: the Embed turbo-engine phase failed, see the archive log"
+  exit 1
+}
+if codesign -d --entitlements - "$APP/Contents/MacOS/turbo-mlx-mcp" 2>/dev/null | grep -q "com.apple.security"; then
+  print -u2 "turbo-mlx-mcp is signed with entitlements: started by an agent, a sandboxed one would quit at once"
+  exit 1
+fi
 
 step "Notarizing (profile $PROFILE)"
 ditto -c -k --keepParent "$APP" "$OUT/notarize.zip"

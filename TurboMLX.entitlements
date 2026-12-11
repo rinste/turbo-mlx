@@ -10,6 +10,8 @@
 	<true/>
 	<key>com.apple.security.network.client</key>
 	<true/>
+	<key>com.apple.security.network.server</key>
+	<true/>
 	<key>com.apple.security.temporary-exception.mach-lookup.global-name</key>
 	<array>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER)-spks</string>
@@ -19,6 +21,17 @@
 	<array>
 		<string>/.cache</string>
 		<string>/.cache/huggingface/</string>
+		<string>/.cache/turbo-mlx/</string>
+		<string>/.claude.json</string>
+		<string>/Library/Application Support/Claude/claude_desktop_config.json</string>
+		<string>/.codex/config.toml</string>
+		<string>/.cursor/mcp.json</string>
+		<string>/.codeium/windsurf/mcp_config.json</string>
+		<string>/.gemini/settings.json</string>
+	</array>
+	<key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
+	<array>
+		<string>/Applications/</string>
 	</array>
 </dict>
 </plist>

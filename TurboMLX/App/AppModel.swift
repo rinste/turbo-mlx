@@ -76,6 +76,8 @@ final class AppModel {
     let promptWriter = PromptWriter()
     #if !SEALED
     let updater = AppUpdater()
+    /// Agents' way in (Settings › Agents).
+    let mcp = MCPServer()
     #endif
 
     private(set) var models: [ModelDescriptor]
@@ -236,9 +238,15 @@ final class AppModel {
         FolderAccess.restore()
         refreshInstalled()
         backend.ensureWorker()
+        #if !SEALED
+        mcp.update(for: self)
+        #endif
     }
 
     func shutdown() {
+        #if !SEALED
+        mcp.stop()
+        #endif
         downloads.cancelAll()
         backend.stopWorker()
     }
@@ -486,9 +494,15 @@ final class AppModel {
     var blocker: Blocker? {
         guard let model = selectedModel else { return .noModel }
         if promptWriter.isWriting { return .writingPrompt }
+        return blocker(for: model, with: settings)
+    }
+
+    /// What keeps `settings` from being generated with `model`: the controls' settings, or those an
+    /// agent asks for (`MCPServer`), which LM Studio writing the controls' prompt does not hold up.
+    func blocker(for model: ModelDescriptor, with settings: GenerationSettings) -> Blocker? {
         if !model.family.runsInEngine {
             if !isInstalled(model) { return .appNotRunning(.drawThings) }
-            if let choice = drawThingsLoRA(for: model),
+            if let choice = drawThingsLoRA(for: model, with: settings),
                let why = LocalAppCatalog.shared.drawThingsLoRARefusal(choice, modelID: model.id) { return .drawThingsLoRA(why) }
             return model.family.takesPrompt && settings.trimmedPrompt.isEmpty ? .emptyPrompt : nil
         }
@@ -497,16 +511,16 @@ final class AppModel {
         if settings.fullPipeline(for: model), !hasQualityFiles(model) {
             return downloads.qualityProgress(model) != nil ? .qualityDownloading : .qualityNotDownloaded
         }
-        if model.family.requiresReferenceImage, !hasReferenceImage { return .missingReference }
+        if model.family.requiresReferenceImage, !hasReferenceImage(in: settings) { return .missingReference }
         if model.family.takesPrompt, settings.trimmedPrompt.isEmpty { return .emptyPrompt }
         if model.family.isSong, settings.songLyrics.isEmpty { return .emptyLyrics }
         if model.family.isUpscaler, let size = settings.upscaledSize, size.megapixels > Upscale.maxMegapixels { return .upscaleTooLarge }
-        switch loraState(for: model) {
+        switch loraState(for: model, with: settings) {
         case .missing(let choice): return .loraMissing(choice.name)
         case .mismatch(let choice, let base): return .loraMismatch(choice.name, base: base.displayName)
         case .none, .ready: break
         }
-        return memoryBlocker(for: model)
+        return memoryBlocker(for: model, with: settings)
     }
 
     /// Puts a word (a LoRA's trigger word) at the start of the prompt's first block.
@@ -525,12 +539,14 @@ final class AppModel {
         case mismatch(LoRAChoice, LoRABase)
     }
 
-    private func loraGigabytes(for model: ModelDescriptor) -> Double {
-        guard case .ready(_, let entry) = loraState(for: model) else { return 0 }
+    private func loraGigabytes(for model: ModelDescriptor, with settings: GenerationSettings) -> Double {
+        guard case .ready(_, let entry) = loraState(for: model, with: settings) else { return 0 }
         return Double(entry.bytes) / Double(1 << 30)
     }
 
-    func loraState(for model: ModelDescriptor) -> LoRAState {
+    func loraState(for model: ModelDescriptor) -> LoRAState { loraState(for: model, with: settings) }
+
+    func loraState(for model: ModelDescriptor, with settings: GenerationSettings) -> LoRAState {
         guard model.family.takesLoRAs, let choice = settings.lora(for: model.family) else { return .none }
         guard let entry = loraLibrary.entry(choice.file) else { return .missing(choice) }
         if let base = entry.info?.base, base.fits(model) == false { return .mismatch(choice, base) }
@@ -539,7 +555,9 @@ final class AppModel {
 
     /// The LoRA a generation on a model of Draw Things names: the one chosen for the model's family,
     /// over gRPC, where each request says its LoRAs (over HTTP those selected in Draw Things apply).
-    func drawThingsLoRA(for model: ModelDescriptor) -> LoRAChoice? {
+    func drawThingsLoRA(for model: ModelDescriptor) -> LoRAChoice? { drawThingsLoRA(for: model, with: settings) }
+
+    func drawThingsLoRA(for model: ModelDescriptor, with settings: GenerationSettings) -> LoRAChoice? {
         let apps = LocalAppCatalog.shared
         guard model.family == .drawThings, apps.drawThingsProtocol == .grpc else { return nil }
         return settings.drawThingsLoRA(key: apps.drawThingsLoRAKey(of: model.id))
@@ -547,7 +565,7 @@ final class AppModel {
 
     /// A generation this Mac cannot hold: the engine would run out of memory and die with it, so
     /// it is refused, with the change that would make it fit.
-    private func memoryBlocker(for model: ModelDescriptor) -> Blocker? {
+    private func memoryBlocker(for model: ModelDescriptor, with settings: GenerationSettings) -> Blocker? {
         let size = settings.size(for: model.family)
         let frames = model.family.media == .video ? settings.videoFrames
             : model.family.isSong ? Int(settings.songSeconds * 25)
@@ -555,7 +573,7 @@ final class AppModel {
         guard let peak = MemoryEstimate.peak(model: model, size: size, frames: frames, lowMemory: settings.lowMemory)
         else { return nil }
         // A LoRA's matrices stay in memory beside the model's, as large as its file.
-        let needed = peak + loraGigabytes(for: model)
+        let needed = peak + loraGigabytes(for: model, with: settings)
         guard needed > MemoryEstimate.available() else { return nil }
         let fitsAtAll = { (candidate: ModelDescriptor) in
             MemoryEstimate.smallestPeak(model: candidate).map { $0 <= MemoryEstimate.available() } ?? false
@@ -577,7 +595,9 @@ final class AppModel {
     }
 
     /// The settings name a reference image whose file is still there.
-    var hasReferenceImage: Bool {
+    var hasReferenceImage: Bool { hasReferenceImage(in: settings) }
+
+    func hasReferenceImage(in settings: GenerationSettings) -> Bool {
         settings.referenceImage.map { FileManager.default.fileExists(atPath: HistoryStore.referenceURL($0).path) } ?? false
     }
 
@@ -590,7 +610,17 @@ final class AppModel {
 
     func generate() {
         guard blocker == nil, let model = selectedModel else { return }
+        viewer = .live
+        enqueue(model, with: settings)
+    }
+
+    /// Queues what `settings` ask of `model`, a job a seed, and starts on the first: what Generate
+    /// does with the controls' settings, and an agent's request with its own (`MCPServer`). The
+    /// caller has checked `blocker(for:with:)`.
+    @discardableResult
+    func enqueue(_ model: ModelDescriptor, with settings: GenerationSettings) -> [GenerationJob] {
         preloadDeclined = false
+        var jobs: [GenerationJob] = []
         let isVideo = model.family.media == .video
         let isObject = model.family.media == .model3D
         let isSound = model.family.media == .audio
@@ -624,7 +654,7 @@ final class AppModel {
                 upscale: upscales ? settings.upscale : nil,
                 softness: upscales ? settings.softness : nil,
                 halfPrecision: model.family.supportsHalfPrecision && settings.halfPrecision ? true : nil,
-                loras: (model.family.takesLoRAs ? settings.lora(for: model.family) : drawThingsLoRA(for: model)).map { [$0] },
+                loras: (model.family.takesLoRAs ? settings.lora(for: model.family) : drawThingsLoRA(for: model, with: settings)).map { [$0] },
                 quality: quality ? true : nil
             )
             if model.family == .drawThings, request.referenceImage != nil {
@@ -649,9 +679,10 @@ final class AppModel {
             // Draw Things' times are its own: no plan to count down from.
             job.plan = model.family.runsInEngine ? TimeEstimate.plan(model: model, request: request, history: history.items, models: models) : nil
             queue.append(job)
+            jobs.append(job)
         }
-        viewer = .live
         pump()
+        return jobs
     }
 
     /// What the "+" after the history starts from: the last generation queued, running or finished.
@@ -721,6 +752,7 @@ final class AppModel {
         }
         queue.removeFirst()
         guard let location = installed[job.model.id] else {
+            job.failure = "\(job.model.name) is no longer on disk."
             alert = AppAlert(title: "Model not found", message: "\(job.model.name) is no longer on disk.")
             pump()
             return
@@ -751,6 +783,7 @@ final class AppModel {
             ))
         } catch {
             activeJob = nil
+            job.failure = error.localizedDescription
             alert = AppAlert(title: "Couldn’t start generating", message: error.localizedDescription, offersLog: true)
         }
     }
@@ -786,6 +819,8 @@ final class AppModel {
             pump()
         case .failed(let message):
             activeJob = nil
+            job.failure = message
+            dropQueue(after: job)
             let dropped = queue.count
             queue.removeAll()
             alert = AppAlert(
@@ -840,6 +875,8 @@ final class AppModel {
             pump()
         case "failed":
             activeJob = nil
+            job.failure = event.message ?? "Unknown error"
+            dropQueue(after: job)
             let dropped = queue.count
             queue.removeAll()
             alert = AppAlert(
@@ -898,8 +935,14 @@ final class AppModel {
         pump()
     }
 
+    /// The jobs queued behind one that failed are dropped with it: each says why.
+    private func dropQueue(after failed: GenerationJob) {
+        for job in queue { job.failure = "Not started: the \(failed.model.family.media.noun) queued before it failed." }
+    }
+
     private func backendCrashed(_ message: String) {
         guard isBusy else { return }
+        for job in pendingJobs { job.failure = message }
         activeJob = nil
         queue.removeAll()
         queueChanged()
@@ -1105,7 +1148,7 @@ final class AppModel {
     }
 
     /// Settings for a first launch: the model's steps and guidance, Save memory below 64 GB.
-    private static func initialSettings(for model: ModelDescriptor?) -> GenerationSettings {
+    static func initialSettings(for model: ModelDescriptor?) -> GenerationSettings {
         var initial = GenerationSettings()
         // At 1024 px with everything resident Ming-Image peaks at ~35 GB and Qwen-Image at
         // ~43 GB (~15 and ~21 GB with Save memory): below 64 GB the full-speed mode would swap.

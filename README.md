@@ -20,6 +20,8 @@ prompts and pictures never leave it.
 - **Edit a picture** by saying what to change ("make it winter"): the rest stays as it was.
 - **Make short videos with sound**, from a description or starting from a picture.
 - **Upscale** a picture 2, 3 or 4 times, with sharper detail.
+- **Let an AI assistant use it:** Claude, Codex, Cursor or another MCP client can make images,
+  clips, songs and sounds with the models you downloaded, and get the files.
 
 ## Getting started
 
@@ -125,6 +127,25 @@ models want more, see the table) and room on the disk for the models you pick.
 | Undo a change to the settings | ⌘Z |
 | Settings / Engine Log | ⌘, / ⌥⌘L |
 
+### Agents
+
+Settings → Agents lets an AI assistant on this Mac use the app through MCP, the Model Context
+Protocol: one switch each for Claude Desktop, Claude Code, Codex, Cursor, Windsurf and Gemini CLI
+adds the app to that assistant's own settings (restart the assistant afterwards), and *Other
+agents* shows the command to give any other MCP client. The assistant then has five tools:
+
+- `list_models`: the models, which are downloaded, what each makes and needs, whether it fits
+  this Mac.
+- `generate`: an image, a clip, a song or a sound, with its prompt and, if it likes, size, steps,
+  guidance, seed, count, duration or lyrics. A reference picture can be a file on the Mac or an
+  earlier result; `save_to` copies the result to a file or folder of the assistant's choosing.
+- `get_job`, `cancel_job`, `list_history`: follow a generation (with a small preview of the
+  picture), stop it, look back at earlier ones.
+
+What an assistant asks for queues after your own generations and lands in the history like
+anything else. It never downloads a model: a missing one is yours to download. When the app is
+closed, the first request opens it.
+
 ## Models
 
 *Minimum RAM* is the memory your Mac needs for the model; *Download* is the space it takes on
@@ -211,7 +232,9 @@ M2 is slower. The estimate on the *Generate* button learns from your own Mac aft
 Prompts, images and videos never leave the Mac. Besides downloading the models from Hugging
 Face, the app only asks GitHub whether a newer version is out. LM Studio and Draw Things are
 asked on this Mac, unless Settings → Apps gives the address of another computer: then the prompt
-and the reference image go to it.
+and the reference image go to it. The agents' server (Settings → Agents) runs only while an
+assistant is connected, answers this Mac alone (127.0.0.1) and asks for a key made anew at
+every launch.
 
 New versions install themselves: once a day the app looks for one and, when you agree, downloads
 it, checks its signature and restarts with it. Settings → About can let it do so without asking,
@@ -416,10 +439,23 @@ SwiftUI ── JSON lines (stdin/stdout) ──▶ turbo-engine serve ──▶ 
   the maintainer's keychain. Keep a copy of that key (`generate_keys -x <file>`, then somewhere
   safe): an update signed with any other key is refused by every copy of the app already out there.
   Sparkle compares build numbers, so `CURRENT_PROJECT_VERSION` must grow with every release.
+- **Agents (MCP).** `Agents/MCPServer.swift` answers MCP's Streamable HTTP on 127.0.0.1, at a
+  port picked at launch, to requests carrying a bearer token made anew each time it starts; port
+  and token go to `~/.cache/turbo-mlx/mcp.json` (readable by the user alone, removed on quit),
+  the tools' list (`Agents/MCPTools.swift`) to `mcp-tools.json` beside it. Assistants start
+  `Contents/MacOS/turbo-mlx-mcp` (`Helpers/turbo-mlx-mcp/`, built and signed by
+  `scripts/embed-engine.sh`, with no sandbox: it runs with the assistant's permissions), which
+  passes stdio to that server, answers `initialize` and `tools/list` itself while the app is
+  closed and opens it at the first call, sends the pictures it is given by path, and copies
+  results to `save_to`. `Agents/MCPClients.swift` writes the entry into each assistant's file,
+  keeping the file as it was in the app's `Agent files` folder first. `TURBO_MLX_MCP=1` starts
+  the server with no assistant connected; `TURBO_MLX_MCP_FOLDER` moves its files. The sealed
+  build has none of it.
 - **Sandbox.** The app runs in the App Sandbox (`TurboMLX.entitlements`): its history and
   settings live in its container, and outside it the app reaches only `~/.cache/huggingface`,
   the folder the Hugging Face CLI and mflux use by default, through an entitlement for that path
-  (an `HF_HOME` elsewhere is not followed). The engine inherits the sandbox. A folder picked for
+  (an `HF_HOME` elsewhere is not followed), and, for Settings → Agents, `~/.cache/turbo-mlx`
+  and the assistants' settings files. The engine inherits the sandbox. A folder picked for
   a local model is kept with a security-scoped bookmark (`Services/FolderAccess.swift`), opened
   before the engine starts so it can read it too. The first sandboxed launch moved the history
   and the settings from their old places into the container
@@ -438,6 +474,7 @@ SwiftUI ── JSON lines (stdin/stdout) ──▶ turbo-engine serve ──▶ 
 ```
 TurboMLX/
   App/        entry point, AppModel (queue, engine events, selection, persistence)
+  Agents/     the MCP server, its tools, the assistants' settings files
   Models/     catalog and families, settings, jobs, history items
   Services/   the engine process, downloads, Hugging Face cache, history
   Views/      left column, output, history, settings, log
@@ -447,6 +484,7 @@ scripts/      release.sh, embed-engine.sh, build-engine.sh, ExportOptions.plist,
               (draws the app icon at every size into the asset catalog), make-acknowledgements.swift
               (the licenses Settings → About shows: Resources/Acknowledgements.txt), make-appcast.sh
               (a release's Sparkle feed)
+Helpers/      turbo-mlx-mcp, the stdio bridge MCP clients start (built by embed-engine.sh)
 TurboMLX.entitlements   the app's sandbox (the engine's: Engine/turbo-engine.entitlements)
 Signing.xcconfig        how local builds are signed (the team goes in Signing.local.xcconfig)
 TurboMLX-Info.plist     the Info.plist keys Xcode cannot generate: Sparkle's feed and public key

@@ -1,0 +1,430 @@
+#if !SEALED
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// What a tool could not do, in words the agent can act on.
+nonisolated struct MCPToolError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+/// The tools agents get through `MCPServer`: the models, generating, following a job, the history.
+/// A job an agent queues runs in the app's queue, after those queued in the window, and lands in
+/// the history like them; the controls are left as they are.
+enum MCPTools {
+    static let instructions = """
+    Turbo MLX makes images, video clips with sound, songs, sound effects and 3D objects on this Mac's GPU, with models the user downloaded in the app. Nothing leaves the Mac.
+    - Call list_models first. Only a model with "downloaded": true can generate; the user downloads models in Turbo MLX (several GB each), so ask them rather than settle for a model that is not there. "fits_this_mac" says whether its memory needs fit.
+    - generate queues the work and returns its jobs at once. get_job with wait_seconds (50 at a time is safe) says when a job is done, gives the path of its file and shows the image. An image takes seconds to a minute, a clip several minutes; jobs run one at a time, after those the user queued in the window.
+    - To edit a picture, animate it, upscale it or make a 3D object of it, give reference_image: the job_id of an earlier result, or the path of a picture on this Mac.
+    - save_to copies the result to a file or folder you name. Without it, the path is inside the app's own folder, which macOS may ask the user about before letting you read it.
+    """
+
+    private static let jobID: [String: Any] = ["type": "string", "description": "The job_id generate returned."]
+
+    static let list: [[String: Any]] = [
+        [
+            "name": "list_models",
+            "title": "List models",
+            "description": "The models Turbo MLX knows: what each makes, the inputs it takes, its steps and guidance, whether it is downloaded and whether it fits this Mac's memory. Only downloaded models can generate.",
+            "inputSchema": ["type": "object", "properties": [String: Any](), "additionalProperties": false] as [String: Any],
+            "annotations": ["readOnlyHint": true, "openWorldHint": false],
+        ],
+        [
+            "name": "generate",
+            "title": "Generate",
+            "description": "Queues images, a clip, a song, a sound or a 3D object in Turbo MLX and returns the jobs at once; follow them with get_job. Inputs a model does not take (see list_models) are left aside.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "model": ["type": "string", "description": "A model's id from list_models (its name works too). It must be downloaded."],
+                    "prompt": ["type": "string", "description": "What to make: the picture, the clip, the style of the music, the sound. Not for the upscaler and 3D models, which work from reference_image alone."],
+                    "negative_prompt": ["type": "string", "description": "What the picture should not have, for the models that take it, with guidance above 1."],
+                    "width": ["type": "integer", "description": "Pixels, 256 to 2048, for images and clips; rounded to what the model takes. One side alone makes a square. Left out, the model's usual size, in reference_image's shape when there is one."],
+                    "height": ["type": "integer", "description": "Pixels, as width."],
+                    "steps": ["type": "integer", "description": "Denoising steps, kept within the model's range. Its default if left out."],
+                    "guidance": ["type": "number", "description": "1 to 7, for the models list_models gives a guidance."],
+                    "seed": ["type": "integer", "description": "0 to 4294967295; random if left out. Several results take consecutive seeds."],
+                    "count": ["type": "integer", "description": "How many to make, 1 to 8, each its own job. 1 if left out."],
+                    "duration": ["type": "number", "description": "Seconds: a clip's length (1 to 10), a song's longest (10 to 360), a sound's (0.5 to 30)."],
+                    "lyrics": ["type": "string", "description": "A song's lyrics, section tags such as [verse] and [chorus] on lines of their own."],
+                    "instrumental": ["type": "boolean", "description": "A song without words. A song given no lyrics is one."],
+                    "reference_image": ["type": "string", "description": "The picture to start from: the job_id of an earlier result, or the path of an image on this Mac (a clip stands for its first frame). Needed by the edit, upscale and 3D models; a clip starts on it."],
+                    "last_frame_image": ["type": "string", "description": "LTX clips: the picture the clip ends on, given as reference_image."],
+                    "scale": ["type": "number", "description": "The upscaler: 2, 3 or 4 times the picture's sides. 2 if left out."],
+                    "strength": ["type": "number", "description": "Draw Things models given a reference_image: how far it is changed, 0 to 1."],
+                    "save_memory": ["type": "boolean", "description": "Load the model in parts to need less memory, slower. The app's choice for this Mac if left out."],
+                    "save_to": ["type": "string", "description": "A path on this Mac to copy the result to once it is done: a file, or a folder (ending in /) to keep the app's file name. With several results the file names are numbered."],
+                ] as [String: Any],
+                "required": ["model"],
+                "additionalProperties": false,
+            ] as [String: Any],
+            "annotations": ["readOnlyHint": false, "destructiveHint": false, "openWorldHint": false],
+        ],
+        [
+            "name": "get_job",
+            "title": "Get job",
+            "description": "How a job is going: queued (with the jobs ahead of it), running (with its step), done (with its file's path, and the picture), failed (with why) or cancelled. With wait_seconds it answers once the job has ended or the time is up.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "job_id": jobID,
+                    "wait_seconds": ["type": "number", "description": "How long to wait for the job to end, up to 300; 0 if left out. Many agents give up on a tool after a minute: 50 is safe, then ask again."],
+                ] as [String: Any],
+                "required": ["job_id"],
+                "additionalProperties": false,
+            ] as [String: Any],
+            "annotations": ["readOnlyHint": true, "openWorldHint": false],
+        ],
+        [
+            "name": "cancel_job",
+            "title": "Cancel job",
+            "description": "Stops a job that is queued or running.",
+            "inputSchema": [
+                "type": "object", "properties": ["job_id": jobID], "required": ["job_id"], "additionalProperties": false,
+            ] as [String: Any],
+            "annotations": ["readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false],
+        ],
+        [
+            "name": "list_history",
+            "title": "List history",
+            "description": "The latest results in Turbo MLX's history, the user's own included, newest first: each one's job_id (to give as reference_image), model, prompt and file.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "limit": ["type": "integer", "description": "How many, 1 to 50; 10 if left out."],
+                    "model": ["type": "string", "description": "Only this model's results (an id from list_models)."],
+                ] as [String: Any],
+                "additionalProperties": false,
+            ] as [String: Any],
+            "annotations": ["readOnlyHint": true, "openWorldHint": false],
+        ],
+    ]
+
+    /// A tool's result for an error the agent should read and act on.
+    static func failure(_ message: String) -> [String: Any] {
+        ["content": [["type": "text", "text": message]], "isError": true]
+    }
+
+    static func call(_ tool: String, _ arguments: [String: Any], app: AppModel, server: MCPServer) async -> [String: Any] {
+        do {
+            var images: [[String: Any]] = []
+            let result: [String: Any]
+            switch tool {
+            case "list_models":
+                result = listModels(app)
+            case "generate":
+                result = try await generate(arguments, app: app, server: server)
+            case "get_job":
+                let id = try jobID(arguments)
+                let wait = min(max(number(arguments, "wait_seconds") ?? 0, 0), 300)
+                let deadline = Date().addingTimeInterval(wait)
+                while Date() < deadline, app.pendingJobs.contains(where: { $0.id == id }) {
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+                result = try describe(job: id, app: app, server: server)
+                if let item = app.history.item(withID: id), let image = preview(of: item, app: app) { images.append(image) }
+            case "cancel_job":
+                let id = try jobID(arguments)
+                guard let job = app.pendingJobs.first(where: { $0.id == id }) else {
+                    _ = try describe(job: id, app: app, server: server)
+                    throw MCPToolError("The job has already ended.")
+                }
+                app.cancel(job)
+                result = try describe(job: id, app: app, server: server)
+            case "list_history":
+                result = history(arguments, app: app)
+            default:
+                throw MCPToolError("Unknown tool: \(tool).")
+            }
+            let data = try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+            return ["content": [["type": "text", "text": String(decoding: data, as: UTF8.self)]] + images, "isError": false]
+        } catch {
+            // What went wrong is for the agent to read and act on: a result, not a protocol error.
+            return failure(error.localizedDescription)
+        }
+    }
+
+    // MARK: Models
+
+    /// The catalog's models (and those added by hand), then Draw Things' while its server answers.
+    private static func listModels(_ app: AppModel) -> [String: Any] {
+        let drawThings = LocalAppCatalog.shared.isReachable(.drawThings) ? app.drawThingsModels : []
+        return ["models": (app.models + drawThings).map { describe($0, app: app) }]
+    }
+
+    private static func describe(_ model: ModelDescriptor, app: AppModel) -> [String: Any] {
+        let family = model.family
+        var inputs: [String] = []
+        if family.takesPrompt { inputs.append("prompt") }
+        if model.supportsNegativePrompt { inputs.append("negative_prompt") }
+        if family.takesReferenceImage { inputs.append(family.requiresReferenceImage ? "reference_image (required)" : "reference_image") }
+        if family.takesLastFrame { inputs.append("last_frame_image") }
+        if family.media == .image || family.media == .video, !family.isUpscaler { inputs += ["width", "height"] }
+        if family.isSong { inputs += ["lyrics", "instrumental"] }
+        if family.media == .video || family.media == .audio { inputs.append("duration") }
+        if family.isUpscaler { inputs.append("scale") }
+        if family == .drawThings { inputs.append("strength") }
+        let defaults = AppModel.initialSettings(for: model)
+        var entry: [String: Any] = [
+            "id": model.id,
+            "name": model.shortName,
+            "makes": family.isSong ? "song" : family.media == .audio ? "sound" : family.media.rawValue,
+            "inputs": inputs,
+            "downloaded": app.isInstalled(model),
+        ]
+        if family.runsInEngine {
+            entry["downloading"] = app.downloads.isDownloading(model)
+            if let bytes = model.sizeBytes { entry["download_gb"] = (Double(bytes) / 1e8).rounded() / 10 }
+            if let memory = model.recommendedMemoryGB { entry["memory_gb"] = memory }
+            if let peak = MemoryEstimate.smallestPeak(model: model) { entry["fits_this_mac"] = peak <= MemoryEstimate.available() }
+            entry["steps"] = ["default": model.defaultSteps, "min": model.stepRange.lowerBound, "max": model.stepRange.upperBound]
+            if model.supportsGuidance { entry["guidance"] = model.defaultGuidance }
+            if let license = model.license { entry["license"] = license }
+        } else {
+            entry["runs_in"] = "Draw Things"
+        }
+        let size = defaults.size(for: family)
+        if size.width > 0, !family.isUpscaler { entry["default_size"] = "\(size.width)x\(size.height)" }
+        return entry
+    }
+
+    /// A model by its id, or by its name for an agent that read it off the list or knows it by
+    /// another spelling ("minimax music3" for "MiniMax-Music3 8-bit"): letters and digits alone are
+    /// compared, the whole name first, then its start. Of the versions that share a name (Z-Image
+    /// Turbo 4-bit and 8-bit), a downloaded one.
+    private static func model(named name: String, app: AppModel) -> ModelDescriptor? {
+        if let model = app.model(id: name) { return model }
+        func key(_ text: String) -> String { String(text.lowercased().unicodeScalars.filter(CharacterSet.alphanumerics.contains).map(Character.init)) }
+        let wanted = key(name)
+        guard !wanted.isEmpty else { return nil }
+        let all = app.models + (LocalAppCatalog.shared.isReachable(.drawThings) ? app.drawThingsModels : [])
+        let names = all.map { model in [model.name, model.shortName, model.repo.map { String($0.split(separator: "/").last ?? "") } ?? ""].map(key) }
+        var named = all.indices.filter { names[$0].contains(wanted) }.map { all[$0] }
+        if named.isEmpty {
+            // The start of a name only when it names one family: "flux" alone could be any of them.
+            named = all.indices.filter { names[$0].contains { $0.hasPrefix(wanted) } }.map { all[$0] }
+            if Set(named.map(\.family)).count > 1 { return nil }
+        }
+        return named.first(where: app.isInstalled) ?? named.first
+    }
+
+    // MARK: Generating
+
+    private static func generate(_ arguments: [String: Any], app: AppModel, server: MCPServer) async throws -> [String: Any] {
+        guard let name = string(arguments, "model") else { throw MCPToolError("Say which model: an id from list_models.") }
+        guard let model = model(named: name, app: app) else {
+            throw MCPToolError("There is no model \"\(name)\": list_models has the ids.")
+        }
+        let family = model.family
+
+        // What the controls start from for this model, then what the agent asked.
+        var settings = AppModel.initialSettings(for: model)
+        settings.blocks = [PromptBlock(name: PromptBlock.subjectName, text: string(arguments, "prompt") ?? "")]
+        settings.negativePrompt = string(arguments, "negative_prompt") ?? ""
+        let width = integer(arguments, "width"), height = integer(arguments, "height")
+        if let side = width ?? height {
+            // `GenerationSettings.size(for:)` rounds them to what the model takes.
+            settings.usesCustomSize = true
+            settings.customWidth = min(max(width ?? side, 256), 2048)
+            settings.customHeight = min(max(height ?? side, 256), 2048)
+        }
+        if let steps = integer(arguments, "steps") { settings.steps = steps }
+        if let guidance = number(arguments, "guidance"), model.supportsGuidance {
+            settings.guidance = min(max(guidance, GenerationSettings.guidanceRange.lowerBound), GenerationSettings.guidanceRange.upperBound)
+        }
+        if let seed = arguments["seed"] as? NSNumber {
+            let value = seed.doubleValue
+            guard value >= 0, value <= Double(UInt32.max), value.rounded() == value else {
+                throw MCPToolError("seed must be a whole number from 0 to 4294967295.")
+            }
+            settings.randomSeed = false
+            settings.seed = Int(value)
+        }
+        if let count = integer(arguments, "count") { settings.batchCount = min(max(count, 1), GenerationSettings.maxBatch) }
+        if let duration = number(arguments, "duration") {
+            settings.videoSeconds = min(max(duration, GenerationSettings.videoDurations.lowerBound), GenerationSettings.videoDurations.upperBound)
+            // Kept within their own lengths when the job is queued.
+            settings.songSeconds = duration
+            settings.soundSeconds = duration
+        }
+        settings.lyrics = string(arguments, "lyrics") ?? ""
+        settings.instrumental = arguments["instrumental"] as? Bool ?? settings.lyrics.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if let scale = number(arguments, "scale") {
+            guard GenerationSettings.upscaleFactors.contains(scale) else { throw MCPToolError("scale must be 2, 3 or 4.") }
+            settings.upscale = scale
+        }
+        if let strength = number(arguments, "strength") { settings.strength = min(max(strength, 0), 1) }
+        if let saveMemory = arguments["save_memory"] as? Bool { settings.lowMemory = saveMemory }
+        if family.takesReferenceImage {
+            settings.referenceImage = try await reference("reference_image", arguments, app: app)
+        }
+        if family.takesLastFrame {
+            settings.lastFrameImage = try await reference("last_frame_image", arguments, app: app)
+        }
+        // An edit, or a clip from a picture, keeps the picture's shape at the model's usual size,
+        // unless the agent gave one.
+        if width == nil, height == nil, !family.isUpscaler, family.media == .image || family.media == .video,
+           let picture = settings.referenceImage.flatMap(ReferencePicture.size), picture.width > 0, picture.height > 0 {
+            let side = Double(family.media == .video ? settings.videoResolution : settings.resolution)
+            let ratio = (Double(picture.width) / Double(picture.height)).squareRoot()
+            settings.usesCustomSize = true
+            settings.customWidth = min(max(Int((side * ratio).rounded()), 256), 2048)
+            settings.customHeight = min(max(Int((side / ratio).rounded()), 256), 2048)
+        }
+
+        switch app.blocker(for: model, with: settings) {
+        case nil:
+            break
+        case .modelNotDownloaded?:
+            let size = model.sizeBytes.map { String(format: " (%.1f GB)", Double($0) / 1e9) } ?? ""
+            throw MCPToolError("\(model.shortName) is not downloaded: ask the user to download it in Turbo MLX\(size), or pick a downloaded model from list_models.")
+        case .modelDownloading?:
+            throw MCPToolError("\(model.shortName) is still downloading in Turbo MLX: try again once it is done.")
+        case .missingReference?:
+            throw MCPToolError("\(model.shortName) works from a picture: give reference_image, the job_id of an earlier result or the path of an image.")
+        case .emptyPrompt?:
+            throw MCPToolError("Write a prompt.")
+        case let blocker?:
+            throw MCPToolError(blocker.hint)
+        }
+        let jobs = app.enqueue(model, with: settings)
+        guard !jobs.isEmpty else { throw MCPToolError("Nothing was queued.") }
+        jobs.forEach(server.remember)
+        return ["jobs": try jobs.map { try describe(job: $0.id, app: app, server: server) }]
+    }
+
+    /// A picture an agent gives: a result of the history by its job_id, the picture the helper read
+    /// for it (`<key>_data`, base 64), or a file the app itself can read.
+    private static func reference(_ key: String, _ arguments: [String: Any], app: AppModel) async throws -> String? {
+        if let encoded = string(arguments, "\(key)_data") {
+            guard let data = Data(base64Encoded: encoded) else { throw MCPToolError("\(key) could not be read.") }
+            do { return try HistoryStore.importReference(data: data) } catch {
+                throw MCPToolError("\(key) is not a picture Turbo MLX can read.")
+            }
+        }
+        guard let value = string(arguments, key) else { return nil }
+        if let id = UUID(uuidString: value) {
+            guard let item = app.history.item(withID: id) else { throw MCPToolError("There is no result \(value) in the history.") }
+            guard item.kind == .image || item.kind == .video else { throw MCPToolError("Result \(value) is not a picture or a clip.") }
+            return try await HistoryStore.importReference(from: app.url(for: item))
+        }
+        do {
+            return try await HistoryStore.importReference(from: URL(fileURLWithPath: (value as NSString).expandingTildeInPath))
+        } catch {
+            throw MCPToolError("Turbo MLX cannot read \(value): give the job_id of a result, or the path of an image file.")
+        }
+    }
+
+    // MARK: Jobs
+
+    private static func jobID(_ arguments: [String: Any]) throws -> UUID {
+        guard let id = string(arguments, "job_id").flatMap(UUID.init(uuidString:)) else {
+            throw MCPToolError("Give the job_id generate returned.")
+        }
+        return id
+    }
+
+    /// A job as it stands: in the history once it has its file, in the queue until then, and after
+    /// that in what the server remembers of the jobs agents queued.
+    private static func describe(job id: UUID, app: AppModel, server: MCPServer) throws -> [String: Any] {
+        if let item = app.history.item(withID: id) {
+            var entry = describe(item, app: app)
+            entry["status"] = "done"
+            return entry
+        }
+        var entry: [String: Any] = ["job_id": id.uuidString]
+        if let job = app.pendingJobs.first(where: { $0.id == id }) {
+            entry["model"] = job.model.id
+            entry["seed"] = job.request.seed
+            if job === app.activeJob {
+                entry["status"] = "running"
+                entry["phase"] = job.statusLabel
+                if job.phase == .denoising || job.phase == .composing {
+                    entry["step"] = job.step
+                    entry["total_steps"] = job.totalSteps
+                }
+                if let fraction = job.fraction { entry["progress"] = (fraction * 100).rounded() / 100 }
+            } else {
+                entry["status"] = "queued"
+                entry["jobs_ahead"] = app.pendingJobs.firstIndex(where: { $0.id == id }) ?? 0
+            }
+        } else if let job = server.rememberedJob(id) {
+            entry["model"] = job.model.id
+            if let failure = job.failure {
+                entry["status"] = "failed"
+                entry["message"] = failure
+            } else {
+                entry["status"] = "cancelled"
+            }
+        } else {
+            throw MCPToolError("There is no job \(id.uuidString).")
+        }
+        return entry
+    }
+
+    private static func describe(_ item: HistoryItem, app: AppModel) -> [String: Any] {
+        var entry: [String: Any] = [
+            "job_id": item.id.uuidString,
+            "model": item.modelID,
+            "makes": item.isSoundEffect ? "sound" : item.kind == .audio ? "song" : item.kind.rawValue,
+            "path": app.url(for: item).path,
+            "seed": item.request.seed,
+            "seconds_taken": (item.seconds * 10).rounded() / 10,
+            "created": ISO8601DateFormatter().string(from: item.createdAt),
+        ]
+        if !item.prompt.isEmpty { entry["prompt"] = item.prompt }
+        if item.size.width > 0 { entry["width"] = item.size.width; entry["height"] = item.size.height }
+        if item.kind == .video, let frames = item.request.frames, let fps = item.request.fps, fps > 0 {
+            entry["duration"] = (Double(frames) / Double(fps) * 10).rounded() / 10
+        }
+        if item.posterFileName != nil, item.posterFileName != item.fileName { entry["poster_path"] = app.posterURL(for: item).path }
+        return entry
+    }
+
+    private static func history(_ arguments: [String: Any], app: AppModel) -> [String: Any] {
+        let limit = min(max(integer(arguments, "limit") ?? 10, 1), 50)
+        let model = string(arguments, "model")
+        let items = app.history.items.filter { model == nil || $0.modelID == model }.prefix(limit)
+        return ["results": items.map { describe($0, app: app) }]
+    }
+
+    /// What the agent sees of a result: the picture, a clip's or an object's still, at most 768
+    /// pixels on the long side. A song's or a sound's waveform says nothing worth the tokens.
+    private static func preview(of item: HistoryItem, app: AppModel) -> [String: Any]? {
+        guard item.kind != .audio else { return nil }
+        let url = item.kind == .image ? app.url(for: item) : app.posterURL(for: item)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 768,
+              ] as CFDictionary) else { return nil }
+        // A picture with transparency stays a PNG; the rest is smaller as a JPEG.
+        let alpha = ![.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+        let type = alpha ? UTType.png : UTType.jpeg
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return ["type": "image", "data": (data as Data).base64EncodedString(), "mimeType": type.preferredMIMEType ?? "image/jpeg"]
+    }
+
+    // MARK: Arguments
+
+    private static func string(_ arguments: [String: Any], _ key: String) -> String? {
+        (arguments[key] as? String).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+    }
+
+    private static func number(_ arguments: [String: Any], _ key: String) -> Double? {
+        (arguments[key] as? NSNumber).map(\.doubleValue).flatMap { $0.isFinite ? $0 : nil }
+    }
+
+    /// A whole number, clamped to what an Int holds so that no conversion traps.
+    private static func integer(_ arguments: [String: Any], _ key: String) -> Int? {
+        number(arguments, key).map { Int(min(max($0.rounded(), -1e15), 1e15)) }
+    }
+}
+#endif

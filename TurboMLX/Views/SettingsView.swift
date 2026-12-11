@@ -8,6 +8,9 @@ struct SettingsView: View {
             Tab("Engine", systemImage: "cpu", value: SettingsTab.engine) { EngineSettings() }
             Tab("Models", systemImage: "square.stack.3d.up", value: SettingsTab.models) { ModelsSettings() }
             Tab("Apps", systemImage: "app.connected.to.app.below.fill", value: SettingsTab.apps) { AppsSettings() }
+            #if !SEALED
+            Tab("Agents", systemImage: "point.3.connected.trianglepath.dotted", value: SettingsTab.agents) { AgentsSettings() }
+            #endif
             Tab("History", systemImage: "clock.arrow.circlepath", value: SettingsTab.history) { HistorySettings() }
             Tab("About", systemImage: "info.circle", value: SettingsTab.about) { AboutSettings() }
         }
