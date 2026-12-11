@@ -537,11 +537,12 @@ final class AppModel {
         return .ready(choice, entry)
     }
 
-    /// The LoRA a generation on a model of Draw Things names: the one chosen, over gRPC, where each
-    /// request says its LoRAs (over HTTP those selected in Draw Things apply).
+    /// The LoRA a generation on a model of Draw Things names: the one chosen for the model's family,
+    /// over gRPC, where each request says its LoRAs (over HTTP those selected in Draw Things apply).
     func drawThingsLoRA(for model: ModelDescriptor) -> LoRAChoice? {
-        guard model.family == .drawThings, LocalAppCatalog.shared.drawThingsProtocol == .grpc else { return nil }
-        return settings.lora(for: .drawThings)
+        let apps = LocalAppCatalog.shared
+        guard model.family == .drawThings, apps.drawThingsProtocol == .grpc else { return nil }
+        return settings.drawThingsLoRA(key: apps.drawThingsLoRAKey(of: model.id))
     }
 
     /// A generation this Mac cannot hold: the engine would run out of memory and die with it, so
@@ -1085,8 +1086,10 @@ final class AppModel {
             updated.halfPrecision = request.halfPrecision ?? false
         }
         // And the LoRA: the generation's, or none, for a family that takes them.
-        if let family = model?.family, family.choosesLoRA {
-            updated.setLoRA(request.loras?.first, for: family)
+        if let model, model.family.takesLoRAs {
+            updated.setLoRA(request.loras?.first, for: model.family)
+        } else if let model, model.family == .drawThings {
+            updated.setDrawThingsLoRA(request.loras?.first, key: LocalAppCatalog.shared.drawThingsLoRAKey(of: model.id))
         }
         return (updated, model?.id ?? selectedModelID)
     }

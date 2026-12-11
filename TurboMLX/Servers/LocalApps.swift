@@ -297,6 +297,14 @@ final class LocalAppCatalog {
 
     // MARK: Draw Things' LoRAs
 
+    /// Where the settings keep the LoRA chosen for a model of Draw Things: by the family of models
+    /// its list gives the model ("drawthings:qwen_image"), so that each family keeps its own and a
+    /// model of another family starts at None; "drawthings" for a model whose family is not known.
+    func drawThingsLoRAKey(of modelID: String) -> String {
+        let family = drawThingsModel(of: modelID)?.version.flatMap { $0.isEmpty ? nil : $0 }
+        return LocalApp.drawThings.rawValue + (family.map { ":" + $0 } ?? "")
+    }
+
     /// A LoRA of Draw Things by its file: as its server listed it, or by its file's name alone.
     func drawThingsLoRA(file: String) -> DrawThingsLoRA {
         drawThingsLoRAs.first { $0.file == file } ?? DrawThingsLoRA(file: file, name: DrawThings.loraName(file), version: nil)

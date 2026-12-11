@@ -604,7 +604,7 @@ private struct LoRARow: View {
                 LoRAMenu(model: model, add: chooseFile, choose: { message = nil })
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let choice = app.settings.lora(for: model.family) {
-                    LoRAStrength(choice: choice, family: model.family)
+                    LoRAStrength(choice: choice) { app.settings.setLoRA($0, for: model.family) }
                 }
             }
             caption(state)
@@ -767,11 +767,11 @@ private struct LoRAMenu: View {
     }
 }
 
-/// How strongly the LoRA chosen for a family applies: a slider and its value.
+/// How strongly the LoRA chosen applies: a slider and its value.
 private struct LoRAStrength: View {
-    @Environment(AppModel.self) private var app
     let choice: LoRAChoice
-    let family: ModelFamily
+    /// Keeps the LoRA at its new strength.
+    let set: (LoRAChoice) -> Void
 
     var body: some View {
         Slider(value: scale, in: LoRAChoice.scaleRange)
@@ -791,7 +791,7 @@ private struct LoRAStrength: View {
         } set: { value in
             var updated = choice
             updated.scale = (value * 20).rounded() / 20
-            app.settings.setLoRA(updated, for: family)
+            set(updated)
         }
     }
 }
@@ -800,8 +800,9 @@ private struct LoRAStrength: View {
 
 /// The LoRA a model of Draw Things makes the image with, under it. Over gRPC, where each request
 /// names its LoRAs, one of those downloaded in Draw Things (its server lists them with its models)
-/// and how strongly it applies, with the words it was trained on; over HTTP, where the image is
-/// made with the LoRAs selected in Draw Things, those, as its server says them.
+/// and how strongly it applies, with the words it was trained on: each family of models keeps its
+/// own, so a model of another family starts at None. Over HTTP, where the image is made with the
+/// LoRAs selected in Draw Things, those, as its server says them.
 private struct DrawThingsLoRARow: View {
     @Environment(AppModel.self) private var app
     let model: ModelDescriptor
@@ -820,7 +821,7 @@ private struct DrawThingsLoRARow: View {
                     DrawThingsLoRAMenu(model: model)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let choice {
-                        LoRAStrength(choice: choice, family: .drawThings)
+                        LoRAStrength(choice: choice) { app.settings.setDrawThingsLoRA($0, key: apps.drawThingsLoRAKey(of: model.id)) }
                     }
                 } else {
                     Text(selectedThere)
@@ -837,11 +838,12 @@ private struct DrawThingsLoRARow: View {
         }
     }
 
-    /// "As set in Draw Things", with the LoRAs its HTTP server says are selected.
+    /// "As set in Draw Things", then the LoRAs its HTTP server says are selected (a long name is
+    /// cut at its end, the words before it stay).
     private var selectedThere: String {
         let apps = LocalAppCatalog.shared
         let selected = apps.drawThingsSelectedLoRAs.map { "\(apps.drawThingsLoRA(file: $0.file).name) \($0.scaleLabel)" }
-        return selected.isEmpty ? "As set in Draw Things" : selected.joined(separator: ", ") + " · as set in Draw Things"
+        return selected.isEmpty ? "As set in Draw Things" : "As set in Draw Things: " + selected.joined(separator: ", ")
     }
 
     @ViewBuilder
@@ -865,14 +867,14 @@ private struct DrawThingsLoRARow: View {
 }
 
 /// The picker of Draw Things' LoRAs: None, those made for the model's family (or that do not say),
-/// those for other families (shown with their family, not chosen).
+/// those for other families (shown with their family, not chosen). The choice is the family's.
 private struct DrawThingsLoRAMenu: View {
     @Environment(AppModel.self) private var app
     let model: ModelDescriptor
 
     var body: some View {
         let apps = LocalAppCatalog.shared
-        let current = app.settings.lora(for: .drawThings)
+        let current = app.settings.drawThingsLoRA(key: apps.drawThingsLoRAKey(of: model.id))
         let own = apps.drawThingsModel(of: model.id)
         let loras = apps.drawThingsLoRAs
         let usable = loras.filter { own.map($0.fits) != false }
@@ -910,9 +912,10 @@ private struct DrawThingsLoRAMenu: View {
 
     /// Chooses a LoRA: at the strength already set here, or at the one Draw Things gives it.
     private func select(_ lora: DrawThingsLoRA?) {
-        let scale = app.settings.lora(for: .drawThings)?.scale
+        let key = LocalAppCatalog.shared.drawThingsLoRAKey(of: model.id)
+        let scale = app.settings.drawThingsLoRA(key: key)?.scale
             ?? lora?.weight.map { min(max($0, LoRAChoice.scaleRange.lowerBound), LoRAChoice.scaleRange.upperBound) } ?? 1
-        app.settings.setLoRA(lora.map { LoRAChoice(file: $0.file, scale: scale) }, for: .drawThings)
+        app.settings.setDrawThingsLoRA(lora.map { LoRAChoice(file: $0.file, scale: scale) }, key: key)
     }
 }
 
@@ -2097,7 +2100,8 @@ private struct StepsRow: View {
     /// Draw Things: its own steps unless a number is chosen.
     private var drawThingsSteps: some View {
         let apps = LocalAppCatalog.shared
-        let own = apps.drawThingsOwnSampling(of: model.id, loras: settings.lora(for: .drawThings).map { [$0] } ?? [])?.steps
+        let lora = settings.drawThingsLoRA(key: apps.drawThingsLoRAKey(of: model.id))
+        let own = apps.drawThingsOwnSampling(of: model.id, loras: lora.map { [$0] } ?? [])?.steps
         let plain = apps.drawThingsOwnSampling(of: model.id)?.steps
         return Picker(selection: $settings.steps) {
             Text(DrawThings.stepsAsSet(own: own, forLoRA: own != plain)).tag(0)

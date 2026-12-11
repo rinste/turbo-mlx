@@ -161,8 +161,9 @@ nonisolated struct GenerationSettings: Codable, Equatable, Sendable {
     var soundSeconds = 10.0
     /// Draw Things: how far the reference image is changed, 0 to 1 (its Strength).
     var strength = DrawThings.defaultStrength
-    /// The LoRA chosen for each family that takes them (`ModelFamily.choosesLoRA`), by its raw
-    /// value: a LoRA fits one family, so each keeps its own (Draw Things' a file of its own).
+    /// The LoRA chosen for each family that takes them (`ModelFamily.takesLoRAs`), by its raw
+    /// value: a LoRA fits one family, so each keeps its own. Draw Things' families of models keep
+    /// theirs too, a file of Draw Things' each (`drawThingsLoRA(key:)`).
     var loras: [String: LoRAChoice] = [:]
 
     var size: PixelSize {
@@ -213,11 +214,21 @@ nonisolated struct GenerationSettings: Codable, Equatable, Sendable {
     }
 
     func lora(for family: ModelFamily) -> LoRAChoice? {
-        family.choosesLoRA ? loras[family.rawValue] : nil
+        family.takesLoRAs ? loras[family.rawValue] : nil
     }
 
     mutating func setLoRA(_ choice: LoRAChoice?, for family: ModelFamily) {
         loras[family.rawValue] = choice
+    }
+
+    /// The LoRA chosen for a family of Draw Things' models (`LocalAppCatalog.drawThingsLoRAKey`):
+    /// each keeps its own, so a model of another family starts at None.
+    func drawThingsLoRA(key: String) -> LoRAChoice? {
+        loras[key]
+    }
+
+    mutating func setDrawThingsLoRA(_ choice: LoRAChoice?, key: String) {
+        loras[key] = choice
     }
 
     /// The prompt sent to the model: the blocks joined in order, already trimmed.
