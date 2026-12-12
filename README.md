@@ -110,8 +110,8 @@ models want more, see the table) and room on the disk for the models you pick.
   own order (drag a picture where you want it; the menu next to *History* switches between the
   two). Waiting generations queue up after it. The number under each item stays its own, whatever
   the order and whatever is deleted: it is how to name it to an AI assistant (see *Agents*).
-- **Favorites and search.** Star the ones you want to find again, from their menu, with the star
-  next to the prompt or ⌘D; a small star marks them in the strip. The search field above the
+- **Favorites and search.** Star the ones you want to find again, with the star next to their
+  number (yellow on your favorites) or to their prompt, from their menu or with ⌘D. The search field above the
   strip, on the right, keeps the items whose prompt, negative prompt, lyrics, LoRA or model has
   the words you type, or the one whose number you type, as *#3* (Escape clears it), and the star
   beside it shows only your favorites. ← → then step through what is left, and what you generate

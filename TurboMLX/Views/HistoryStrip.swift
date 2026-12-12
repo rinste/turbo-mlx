@@ -61,6 +61,7 @@ struct HistoryStrip: View {
                         .frame(width: 160)
                     Toggle(isOn: $app.historyFilter.favoritesOnly) {
                         Label("Favorites Only", systemImage: filter.favoritesOnly ? "star.fill" : "star")
+                            .foregroundStyle(filter.favoritesOnly ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.secondary))
                     }
                     .toggleStyle(.button)
                     .buttonStyle(.borderless)
@@ -103,7 +104,7 @@ struct HistoryStrip: View {
                                     .id(entry.id)
                             }
                             if arranged.isEmpty, filter.isActive, !app.history.items.isEmpty {
-                                Text(filter.search.isEmpty ? "No favorites yet: star an item from its menu, or with ⌘D."
+                                Text(filter.search.isEmpty ? "No favorites yet: click the star under an item, or press ⌘D."
                                      : filter.favoritesOnly ? "None of your favorites match “\(filter.search)”."
                                      : "Nothing in the history matches “\(filter.search)”.")
                                     .font(.callout)
@@ -303,8 +304,8 @@ private struct StripTile: View {
     }
 }
 
-/// An item's number under its thumbnail, how the user names it to an agent ("image 3"): it stays the
-/// item's whatever the order of the strip (`HistoryStore.numbers`).
+/// An item's number under its thumbnail, beside its star: how the user names it to an agent
+/// ("image 3"). It stays the item's whatever the order of the strip (`HistoryStore.numbers`).
 private struct NumberBadge: View {
     /// What it takes under a thumbnail, the gap above it included.
     static let space: CGFloat = 20
@@ -357,24 +358,16 @@ private struct HistoryThumbnail: View {
                             .padding(5)
                     }
                 }
-                .overlay(alignment: .topTrailing) {
-                    if item.isFavorite {
-                        Image(systemName: "star.fill")
-                            .font(.caption2)
-                            .padding(4)
-                            .background(.black.opacity(0.5), in: Circle())
-                            .foregroundStyle(.white)
-                            .padding(5)
-                            .accessibilityLabel("Favorite")
-                    }
-                }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay {
                     RoundedRectangle(cornerRadius: 6)
                         .strokeBorder(isSelected ? Color.active : Color.primary.opacity(0.1), lineWidth: isSelected ? 3 : 1)
                 }
-            Group {
+            HStack(spacing: 1) {
                 if let number { NumberBadge(number: number, isSelected: isSelected) }
+                FavoriteButton(item: item, margin: 4)
+                    .font(.caption)
+                    .frame(height: 15)
             }
             .frame(height: NumberBadge.space, alignment: .bottom)
         }

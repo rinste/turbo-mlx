@@ -74,6 +74,27 @@ struct MetadataChip: View {
     }
 }
 
+/// An item's star, under its thumbnail and beside its prompt: a click makes it a favorite, yellow
+/// from then on, or takes it off.
+struct FavoriteButton: View {
+    @Environment(AppModel.self) private var app
+    let item: HistoryItem
+    /// Around the star, for a small one to be easy to click.
+    var margin: CGFloat = 0
+
+    var body: some View {
+        Button { app.toggleFavorite(item) } label: {
+            Image(systemName: item.isFavorite ? "star.fill" : "star")
+                .foregroundStyle(item.isFavorite ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.secondary))
+                .padding(margin)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .help(item.isFavorite ? "Remove the \(item.noun) from your favorites (⌘D)" : "Add the \(item.noun) to your favorites (⌘D)")
+        .accessibilityLabel(item.isFavorite ? "Remove from Favorites" : "Add to Favorites")
+    }
+}
+
 extension Color {
     /// What is active or selected: a soft white in the dark appearance, a dark gray in the light
     /// one, next to the gray accent of the other controls (Assets → ActiveColor).
