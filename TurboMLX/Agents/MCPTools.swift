@@ -88,7 +88,7 @@ enum MCPTools {
                     "picture_kind": ["type": "string", "enum": ["render", "photo"], "description": "3D objects: what reference_image is, a render or generated picture, or a photo, which is cropped looser. render if left out."],
                     "transparent_background": ["type": "boolean", "description": "Images, for the models that list it: no background. true if left out, for those."],
                     "half_precision": ["type": "boolean", "description": "Images, for the models that list it: faster, with slightly different fine detail. false if left out."],
-                    "strength": ["type": "number", "description": "Draw Things models given a reference_image: how far it is changed, 0 to 1."],
+                    "strength": ["type": "number", "description": "Images made from a reference_image, for the models that list it: how far from the picture the new one may go, 0 to 1. At 0.75 it keeps the layout and colors, at 0.3 only the details change; the prompt describes the whole new image. FLUX.2 Klein edits the picture as the prompt says unless strength is given, and then starts from it like the others. \(GenerationSettings().imageChange) if left out, \(DrawThings.defaultStrength) for Draw Things' models."],
                     "loras": [
                         "type": "array", "maxItems": LoRAChoice.maxCount,
                         "description": "Up to \(LoRAChoice.maxCount) LoRAs applied together, for the models whose list_models entry lists some under \"loras\": each its name as listed there, with its strength (scale, 0 to 2: 1 as trained, its own for Draw Things' if left out). Left out, none.",
@@ -222,7 +222,9 @@ enum MCPTools {
         if family.media == .model3D { inputs += ["detail", "picture_kind"] }
         if family.producesAlpha { inputs.append("transparent_background") }
         if family.supportsHalfPrecision { inputs.append("half_precision") }
-        if family == .drawThings { inputs.append("strength") }
+        if family == .drawThings || family.startsFromImage {
+            inputs.append(family.editsReference ? "strength (starts from reference_image instead of editing it)" : "strength")
+        }
         let loras = availableLoRAs(for: model, app: app)
         if loras != nil { inputs.append("loras") }
         let defaults = AppModel.initialSettings(for: model)
@@ -391,7 +393,13 @@ enum MCPTools {
         if let kind = try choice("picture_kind", ["render", "photo"], arguments) { settings.objectMode = kind == "photo" ? .photo : .render }
         if let transparent = arguments["transparent_background"] as? Bool { settings.transparentBackground = transparent }
         if let half = arguments["half_precision"] as? Bool { settings.halfPrecision = half }
-        if let strength = number(arguments, "strength") { settings.strength = min(max(strength, 0), 1) }
+        if let strength = number(arguments, "strength") {
+            settings.strength = min(max(strength, 0), 1)
+            let range = GenerationSettings.imageChangeRange
+            settings.imageChange = min(max(strength, range.lowerBound), range.upperBound)
+            // FLUX.2 Klein edits its picture unless told how far from it to go.
+            settings.startsFromReference = true
+        }
         if let given = arguments["loras"] {
             let choices = try loras(given, for: model, app: app)
             if family == .drawThings {
@@ -405,7 +413,8 @@ enum MCPTools {
             settings.referenceImage = try await reference("reference_image", arguments, app: app)
         }
         if let given = arguments["more_reference_images"] {
-            settings.moreReferenceImages = try await moreReferences(given, for: model, after: settings.referenceImage, app: app)
+            settings.moreReferenceImages = try await moreReferences(given, for: model, starts: settings.startsFromImage(for: family) && family.editsReference,
+                                                                        after: settings.referenceImage, app: app)
         }
         if family.takesLastFrame {
             settings.lastFrameImage = try await reference("last_frame_image", arguments, app: app)
@@ -453,11 +462,13 @@ enum MCPTools {
 
     /// The pictures after the first, in order: each as `reference` takes it, the ones the helper read in an
     /// object of their own (`{"data": …}`) in the path's place.
-    private static func moreReferences(_ given: Any, for model: ModelDescriptor, after first: String?, app: AppModel) async throws -> [String] {
+    private static func moreReferences(_ given: Any, for model: ModelDescriptor, starts: Bool, after first: String?,
+                                       app: AppModel) async throws -> [String] {
         let key = "more_reference_images"
         guard let list = given as? [Any] else { throw MCPToolError("\(key) must be an array of pictures, each given as reference_image.") }
         guard !list.isEmpty else { return [] }
         let most = model.family.maxReferenceImages - 1
+        guard !starts else { throw MCPToolError("An image with a strength starts from one picture, reference_image: leave out \(key), or strength.") }
         guard most > 0 else {
             throw MCPToolError("\(model.shortName) reads \(model.family.takesReferenceImage ? "one picture, reference_image" : "no reference image"): leave out \(key), or pick a model that lists it in list_models.")
         }
@@ -636,6 +647,7 @@ enum MCPTools {
         if request.transparentBackground { inputs["transparent_background"] = true }
         if request.halfPrecision == true { inputs["half_precision"] = true }
         if let strength = request.strength { inputs["strength"] = strength }
+        if let kept = request.imageStrength { inputs["strength"] = ((1 - kept) * 100).rounded() / 100 }
         // The pictures themselves stay in the app's folder: the agent asks the user for them.
         if request.referenceImage != nil { inputs["had_reference_image"] = true }
         if let more = request.moreReferenceImages, !more.isEmpty { inputs["had_more_reference_images"] = more.count }

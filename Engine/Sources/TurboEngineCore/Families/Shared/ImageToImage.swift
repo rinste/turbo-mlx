@@ -1,6 +1,9 @@
 import Foundation
 import MLX
 
+/// A family whose loop can start from a picture (`FamilyRequest.imageStrength`).
+public protocol ImageToImageFamily: FamilyModel {}
+
 /// Image to image as mflux runs it (`Config.init_time_step`, `LatentCreator.create_for_txt2img_or_img2img`):
 /// the picture, encoded by the family's VAE, is mixed with the seed's noise at the sigma of a later
 /// step, and the loop runs from that step on. Z-Image, Qwen-Image and FLUX.2 Klein take it.
@@ -9,9 +12,6 @@ import MLX
 /// first 40% of the steps (rounded down, at least one), so the image comes out close to the picture
 /// at a high strength and only takes its layout and colours at a low one. The app shows the
 /// opposite, how much may change, as A1111 and InvokeAI's denoising strength do.
-/// A family whose loop can start from a picture (`FamilyRequest.imageStrength`).
-public protocol ImageToImageFamily: FamilyModel {}
-
 public enum ImageToImage {
     /// The step the loop starts from: `max(1, floor(steps · strength))`, the strength clamped to
     /// [0, 1]; 0 (an image from noise alone) without a strength above 0.

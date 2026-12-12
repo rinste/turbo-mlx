@@ -1685,12 +1685,13 @@ private struct ProportionsHint: View {
     /// The picture's proportions at about the area of the current format: a preset if one gives
     /// that size, else a custom size.
     private func useProportions(of picture: PixelSize, from size: PixelSize) {
-        let area = Double(size.width * size.height)
         let ratio = Double(picture.width) / Double(picture.height)
+        let area = Double(size.width * size.height)
+        // A long strip takes the longest side there is, rather than losing its proportions.
+        let height = min((area / ratio).squareRoot(), 4096, 4096 / ratio)
         let multiple = family.sizeMultiple
         settings.apply(
-            size: PixelSize(width: PixelSize.snapped((area * ratio).squareRoot(), multiple: multiple),
-                            height: PixelSize.snapped((area / ratio).squareRoot(), multiple: multiple)),
+            size: PixelSize(width: PixelSize.snapped(height * ratio, multiple: multiple), height: PixelSize.snapped(height, multiple: multiple)),
             multiple: multiple
         )
     }

@@ -609,7 +609,8 @@ final class AppModel {
             : model.family.isSong ? Int(settings.songSeconds * 25)
             : model.family.media == .audio ? Int(settings.soundSeconds * 50) : nil
         // Qwen-Image Edit's figures were measured with a picture: only those after it are counted.
-        let given = settings.referenceImages(for: model.family)
+        // An image that starts from its picture reads it once, before the passes.
+        let given = settings.startsFromImage(for: model.family) ? [] : settings.referenceImages(for: model.family)
         let counted = model.family == .qwenImageEdit ? Array(given.dropFirst()) : given
         let references = counted.isEmpty ? 0
             : TimeEstimate.tokens(of: counted, family: model.family, imagePixels: Double(size.width * size.height)) * 256 / 1_000_000

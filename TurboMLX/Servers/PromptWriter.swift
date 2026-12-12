@@ -33,13 +33,14 @@ final class PromptWriter {
         let idea = app.settings.trimmedPrompt
         let before = app.settings.blocks
         let references = app.settings.referenceImages(for: target.family)
+        let starts = app.settings.startsFromImage(for: target.family)
         isWriting = true
         writing = nil
         latest = ""
         task = Task {
             var failure: String?
             do {
-                latest = try await request(idea: idea, for: target, references: references) { [weak self] partial in
+                latest = try await request(idea: idea, for: target, references: references, starts: starts) { [weak self] partial in
                     self?.show(partial, in: app, replacing: before)
                 }
             } catch is CancellationError {
@@ -89,7 +90,7 @@ final class PromptWriter {
 
     // MARK: The request
 
-    private func request(idea: String, for target: ModelDescriptor, references: [String],
+    private func request(idea: String, for target: ModelDescriptor, references: [String], starts: Bool,
                          onDelta: @escaping @MainActor (String) -> Void) async throws -> String {
         let apps = LocalAppCatalog.shared
         let app = LocalApp.lmStudio
@@ -102,13 +103,14 @@ final class PromptWriter {
         // The reference pictures, in their order, for a model that reads pictures.
         let pictures = model.vision == true ? references.compactMap { Self.dataURL(HistoryStore.referenceURL($0)) } : []
         return try await ChatStream.send(to: base, token: apps.secret(of: app), model: model.key,
-                                         system: Self.instruction(for: target, pictures: pictures.count), user: idea,
+                                         system: Self.instruction(for: target, pictures: pictures.count, starts: starts), user: idea,
                                          pictures: pictures, onDelta: onDelta)
     }
 
     /// What the language model is told: what the prompt is for, how such a prompt is written, and to
     /// answer with the prompt alone.
-    static func instruction(for target: ModelDescriptor, pictures: Int) -> String {
+    /// `starts`: the new image grows out of the picture rather than editing it.
+    static func instruction(for target: ModelDescriptor, pictures: Int, starts: Bool) -> String {
         let family = target.family
         let name = family == .drawThings ? target.name : family.displayName
         let what: String
@@ -133,7 +135,9 @@ final class PromptWriter {
             words = 120
         }
         var text = "You write prompts for \(name), an AI model that makes \(what). The user gives an idea, perhaps a few words, perhaps a draft; write the prompt the model should get for it. \(how) Keep everything the user asked for and invent nothing that contradicts it; if the user’s text is already a detailed prompt, improve it without changing its meaning."
-        if pictures > 1 {
+        if pictures > 0, starts {
+            text += " The new image grows out of the attached picture, keeping its layout and colours: describe the whole new image as it should look, what stays from the picture included, not the changes."
+        } else if pictures > 1 {
             text += " The \(pictures) attached pictures are those the model starts from, in their order: call them “the first picture”, “the second picture” and so on, and write what to take from each, what to change and what stays as it is."
         } else if pictures == 1 {
             text += " The attached picture is the one the model starts from: when the user asks to change it, write what to change and say what stays as it is."

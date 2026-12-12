@@ -228,10 +228,11 @@ nonisolated struct GenerationSettings: Codable, Equatable, Sendable {
         videoQuality && model.family.isLTX
     }
 
-    /// The reference images `family` reads, in order: the first, then as many more as it takes.
+    /// The reference images `family` reads, in order: the first, then as many more as it takes (an
+    /// image starts from one).
     func referenceImages(for family: ModelFamily) -> [String] {
         guard family.takesReferenceImage, let referenceImage else { return [] }
-        return [referenceImage] + moreReferenceImages.prefix(family.maxReferenceImages - 1)
+        return [referenceImage] + (startsFromImage(for: family) ? [] : moreReferenceImages.prefix(family.maxReferenceImages - 1))
     }
 
     /// Whether an image of `family` starts from the reference picture rather than editing it: always
