@@ -26,7 +26,7 @@ public struct LoRAMapping {
         }
     }
 
-    /// The families' tables, by mflux's mapping.
+    /// The families' tables, by mflux's mapping (MOSS-Image's is the engine's own).
     public enum Table: String, Sendable {
         case zImage = "Z-Image"
         case flux2 = "FLUX.2"
@@ -75,6 +75,24 @@ public struct LoRAMapping {
     static let qwenExtraRows: [Row] = [
         Row("transformer_blocks.{block}.img_mod.1", "transformer_blocks.{block}.img_mod_linear", .none),
         Row("transformer_blocks.{block}.txt_mod.1", "transformer_blocks.{block}.txt_mod_linear", .none),
+    ]
+
+    /// MOSS-Image, which mflux does not have. Its published LoRAs name the layers as the checkpoint
+    /// does, some with the query, key and value in one `qkv` (the layout ComfyUI runs), and with the
+    /// timestep MLP's numbers, which the module names. The layers outside the blocks (`text_embedder.…`,
+    /// `video_embedder`, `shared_block_modulation`, …) are the model's own and need no row.
+    static let mossRows: [Row] = [
+        Row("layers.{block}.proj.q", "layers.{block}.proj.q", .none),
+        Row("layers.{block}.proj.k", "layers.{block}.proj.k", .none),
+        Row("layers.{block}.proj.v", "layers.{block}.proj.v", .none),
+        Row("layers.{block}.proj.qkv", "layers.{block}.proj.q", .q),
+        Row("layers.{block}.proj.qkv", "layers.{block}.proj.k", .k),
+        Row("layers.{block}.proj.qkv", "layers.{block}.proj.v", .v),
+        Row("layers.{block}.proj.o", "layers.{block}.proj.o", .none),
+        Row("layers.{block}.proj.ffn_up_gate", "layers.{block}.proj.ffn_up_gate", .none),
+        Row("layers.{block}.proj.ffn_down", "layers.{block}.proj.ffn_down", .none),
+        Row("time_embedding.0", "time_embedding.linear_1", .none),
+        Row("time_embedding.2", "time_embedding.linear_2", .none),
     ]
 
     enum Matrix {

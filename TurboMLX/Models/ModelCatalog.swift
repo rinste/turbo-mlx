@@ -86,8 +86,8 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
     /// "16-bit precision" option trades for speed (the others run in 16 bits already).
     var supportsHalfPrecision: Bool { self == .zImageTurbo || self == .qwenImage || self == .qwenImageEdit }
 
-    /// The families that take LoRAs: those mflux applies them to, with its mappings, and LTX-2 as
-    /// ltx-2-mlx does (the engine's `LoRAAdaptable`).
+    /// The families that take LoRAs: those mflux applies them to, with its mappings, LTX-2 as
+    /// ltx-2-mlx does, and MOSS-Image (the engine's `LoRAAdaptable`).
     var takesLoRAs: Bool {
         switch self {
         case .zImageTurbo, .flux2Klein, .flux3Klein, .mossImage, .qwenImage, .qwenImageEdit, .ltx2, .ltx25: true
@@ -365,7 +365,8 @@ nonisolated struct ModelDescriptor: Identifiable, Hashable, Codable, Sendable {
         case .flux2Klein: isKleinBase ? 10...60 : 2...12
         // A flow map: told each step's target, it holds up with fewer steps than its 16.
         case .flux3Klein: isKleinBase ? 10...60 : 4...32
-        case .mossImage: 8...60
+        // The fewest are for the LoRAs that distill it to 8 and 4 steps.
+        case .mossImage: 4...60
         case .qwenImage, .qwenImageEdit: 10...50
         case .senseNova: 4...16
         case .ltx2, .ltx25: 4...8

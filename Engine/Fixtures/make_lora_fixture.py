@@ -13,14 +13,22 @@ Each family gets two files, keyed as mflux's own mapping spells them (`possible_
                `final_layer.image.adaLN_modulation.1` with its halves the other way; with alpha)
   Qwen-Image   ai-toolkit and Kohya (with alpha)
 
+MOSS-Image is not in mflux, and OpenMOSS's pipeline applies no LoRAs: its files are merged into the
+float32 checkpoint here, in NumPy (W + scale · alpha / rank · B·A), and `verify` runs the port on the merged weights
+(which the fixture already holds to OpenMOSS's pass) against the port with the LoRA on. Three files,
+in the spellings its published LoRAs come in: `split` (`layers.N.proj.q`, `.k`, `.v`), `fused` (one `proj.qkv`,
+with the layers outside the blocks) and `kohya` (`lora_unet_layers_N_proj_q`).
+
 Run it with a Python that has mflux (Engine/Fixtures/requirements.txt), after the fixtures:
-  $PY Engine/Fixtures/make_lora_fixture.py build/fixtures/zimage build/fixtures/klein build/fixtures/flux3 build/fixtures/qwen-image
+  $PY Engine/Fixtures/make_lora_fixture.py build/fixtures/zimage build/fixtures/klein build/fixtures/flux3 build/fixtures/qwen-image build/fixtures/moss-image
 """
 
 import json
 import re
 import sys
 from pathlib import Path
+
+import numpy as np
 
 import mlx.core as mx
 import mlx.nn as nn
@@ -207,9 +215,58 @@ def make_file(transformer, mapping, accepts, seed: int) -> dict:
     return tensors
 
 
+def moss_image(fixture: Path, out: Path) -> None:
+    """MOSS-Image's files and the checkpoint with each merged in."""
+    weights = {}
+    for shard in sorted((fixture / "transformer").glob("*.safetensors")):
+        weights.update({k: np.array(v) for k, v in mx.load(str(shard)).items()})
+    block = re.compile(r"^layers\.\d+\.proj\.")
+    linears = [k[: -len(".weight")] for k, v in weights.items() if k.endswith(".weight") and v.ndim == 2]
+    inner = sorted(p for p in linears if block.match(p))
+    outer = sorted(p for p in linears if not block.match(p))
+    split_path = re.compile(r"\.proj\.(q|k|v)$")
+    formats = {
+        "split": ("diffusion_model.", inner, False),
+        "fused": ("diffusion_model.", inner + outer, True),
+        "kohya": ("lora_unet_", inner + outer, False),
+    }
+    entries = []
+    for index, (name, (prefix, paths, fused)) in enumerate(formats.items()):
+        rng = np.random.default_rng(200 + index)
+        sources: dict[str, list[str]] = {}
+        for path in paths:
+            source = split_path.sub(".proj.qkv", path) if fused and block.match(path) else path
+            sources.setdefault(source, []).append(path)
+        tensors, merged = {}, dict(weights)
+        for source, targets in sources.items():
+            # The fused matrix stacks the query's rows, the key's, the value's.
+            targets = sorted(targets, key=lambda p: "qkv".find(p[-1]) if len(targets) > 1 else 0)
+            rows = [weights[f"{t}.weight"].shape[0] for t in targets]
+            inputs = weights[f"{targets[0]}.weight"].shape[1]
+            down = (rng.standard_normal((RANK, inputs)) / inputs**0.5).astype(np.float32)
+            up = (rng.standard_normal((sum(rows), RANK)) / RANK**0.5).astype(np.float32)
+            key = prefix + (source.replace(".", "_") if prefix == "lora_unet_" else source)
+            tensors[f"{key}.lora_down.weight"] = mx.array(down)
+            tensors[f"{key}.lora_up.weight"] = mx.array(up)
+            tensors[f"{key}.alpha"] = mx.array(ALPHA, dtype=mx.float32)
+            delta = SCALE * ALPHA / RANK * (up.astype(np.float64) @ down.astype(np.float64))
+            for target, part in zip(targets, np.split(delta, np.cumsum(rows)[:-1])):
+                merged[f"{target}.weight"] = (weights[f"{target}.weight"] + part).astype(np.float32)
+        mx.save_safetensors(str(out / f"{name}.safetensors"), tensors)
+        mx.save_safetensors(str(out / f"{name}-merged.safetensors"), {k: mx.array(v) for k, v in merged.items()})
+        entries.append({"format": name, "file": f"{name}.safetensors", "merged": f"{name}-merged.safetensors", "scale": SCALE,
+                        "keys": len(tensors), "sources": len(sources)})
+        print(f"{fixture.name}: {name}, {len(tensors)} keys over {len(paths)} layers")
+    (out / "lora.json").write_text(json.dumps(entries, indent=2))
+
+
 def main(fixtures: list[Path]) -> None:
     for fixture in fixtures:
         cfg = json.loads((fixture / "fixture.json").read_text())
+        if cfg.get("family") == "moss-image":
+            (fixture / "lora").mkdir(exist_ok=True)
+            moss_image(fixture, fixture / "lora")
+            continue
         refs = mx.load(str(fixture / "references.safetensors"))
         out = fixture / "lora"
         out.mkdir(exist_ok=True)

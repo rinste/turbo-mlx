@@ -65,7 +65,7 @@ models want more, see the table) and room on the disk for the models you pick.
   slower, often finer), the seed (random by default), several images at once, a transparent or white background, *Save memory*, the
   *Live preview* (the image shown as it forms) and *16-bit precision* for Z-Image and Qwen-Image
   (an experiment: different details, no faster on an M1).
-- **LoRAs**, under the model, for Z-Image Turbo, FLUX.2 Klein, FLUX 3 Image Klein, Qwen-Image,
+- **LoRAs**, under the model, for Z-Image Turbo, FLUX.2 Klein, FLUX 3 Image Klein, MOSS-Image, Qwen-Image,
   Qwen-Image Edit, LTX-2.3 and LTX-2.5: a small add-on file (`.safetensors`) trained to bring a person, an object,
   a style or, for the video models, a kind of motion into the model's images and clips. Choose *Add LoRA File…* in its menu, or drop the file on it; the app keeps a
   copy, so it is there next time, and remembers each model's. Up to three apply together, a
@@ -73,7 +73,8 @@ models want more, see the table) and room on the disk for the models you pick.
   next, and a file dropped on the rows goes after the others; *None* in a LoRA's menu takes it
   off. Each has its slider for how strongly it applies (1 as trained; their effects add up, so
   several often want less than 1 each), and its *trigger word*, when the file names one, goes
-  into the prompt with a click. The memory check counts every LoRA's file. A LoRA made for
+  into the prompt with a click. One that makes its model need only a few steps (MOSS-Image has several, for 8 or 4)
+  wants that many *Steps*, under *Advanced*, and usually *Guidance* at 1. The memory check counts every LoRA's file. A LoRA made for
   another model (FLUX.1, Stable Diffusion) is turned away with a word on why.
 - **LM Studio writes the prompt.** With [LM Studio](https://lmstudio.ai) and its server running,
   *Write*, next to *Prompt*, turns what the blocks say, in any language, into a full English

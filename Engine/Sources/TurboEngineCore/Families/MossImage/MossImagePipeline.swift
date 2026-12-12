@@ -22,9 +22,8 @@ public final class MossImageModel: PreviewingFamilyModel, LoRAAdaptable {
     private var prompter: Qwen3Prompter?
     private var promptCache: [String: MLXArray] = [:]
     public let loras = LoRAAdapters(table: .moss)
-
-    /// The module the LoRAs go on — the resident transformer, nil if Save memory released it
-    /// (the protocol's "not loaded" state; the engine reapplies when it loads again).
+    /// The transformer, nil once Save memory has released it: `transformer` puts the LoRAs back on
+    /// the one it reads again.
     public var adaptedModule: Module? { residentTransformer }
 
     /// Loads the checkpoint at `modelPath`. `quantize` (4, 6, 8) applies to the transformer's and the
@@ -65,11 +64,12 @@ public final class MossImageModel: PreviewingFamilyModel, LoRAAdaptable {
         return transformer
     }
 
-    /// The transformer, read again if Save memory had released it.
+    /// The transformer, read again (its LoRAs with it) if Save memory had released it.
     public var transformer: MossImageTransformer {
         get throws {
             if let residentTransformer { return residentTransformer }
             let transformer = try Self.loadTransformer(modelPath: modelPath, config: config, quantize: loadingBits)
+            for line in try loras.reapply(on: transformer) { Emitter.shared.log(line + " (again, on the reloaded transformer)") }
             residentTransformer = transformer
             return transformer
         }

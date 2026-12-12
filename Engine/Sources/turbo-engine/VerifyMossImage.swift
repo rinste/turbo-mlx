@@ -54,8 +54,9 @@ enum VerifyMossImage {
         ok = Verify.report("rope", got: rope, want: try reference("rope")) && ok
         let timestep = (json["timestep"] as? NSNumber)?.floatValue ?? 873
         func channelsFirst(_ x: MLXArray) -> MLXArray { x.transposed(0, 3, 1, 2) }
-        ok = Verify.report("forward", got: channelsFirst(try model.transformer(noise, timestep: timestep, context: prompt)),
-                           want: try reference("forward")) && ok
+        let forward = try model.transformer(noise, timestep: timestep, context: prompt)
+        ok = Verify.report("forward", got: channelsFirst(forward), want: try reference("forward")) && ok
+        ok = try loras(fixture: fixture, model: model, plain: forward) { try $0(noise, timestep: timestep, context: prompt) } && ok
         ok = Verify.report("forward, long prompt", got: channelsFirst(try model.transformer(noise, timestep: timestep, context: try reference("prompt1_hidden"))),
                            want: try reference("forward_long")) && ok
         ok = Verify.report("forward, skip 22", got: channelsFirst(try model.transformer(noise, timestep: timestep, context: negative, skipLayers: [22])),
@@ -88,6 +89,52 @@ enum VerifyMossImage {
             ok = Verify.report("image", got: pixels, want: wantedPixels) && ok
         }
         return ok
+    }
+
+    /// The LoRA files Engine/Fixtures/make_lora_fixture.py added (`lora/`), each against the pass of the
+    /// same transformer with the file merged into its weights beforehand (NumPy, outside the engine: MOSS-Image
+    /// has no reference that applies LoRAs), again after Save memory released the transformer and read
+    /// it back, then taken off, which must give the plain pass bit for bit.
+    private static func loras(
+        fixture: URL, model: MossImageModel, plain: MLXArray, pass: (MossImageTransformer) throws -> MLXArray
+    ) throws -> Bool {
+        let folder = fixture.appending(path: "lora", directoryHint: .isDirectory)
+        guard let data = try? Data(contentsOf: folder.appending(path: "lora.json")),
+              let entries = try JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+        else { return true }
+        func same(_ a: MLXArray, _ b: MLXArray) -> Bool { (a .== b).all().item(Bool.self) }
+        var ok = true
+        for entry in entries {
+            guard let format = entry["format"] as? String, let file = entry["file"] as? String,
+                  let mergedFile = entry["merged"] as? String, let scale = (entry["scale"] as? NSNumber)?.doubleValue
+            else { continue }
+            let merged = MossImageTransformer(config: model.config.transformer)
+            try WeightLoading.apply(MossImageTransformer.keys(try loadArrays(url: folder.appending(path: mergedFile))), to: merged)
+            let wanted = try pass(merged)
+            for line in try model.loras.set([LoRASpec(path: folder.appending(path: file).path, scale: scale)], on: model.adaptedModule) {
+                print("  " + line.replacingOccurrences(of: "[turbo] ", with: ""))
+            }
+            let got = try pass(model.transformer)
+            eval(wanted, got)
+            ok = Verify.report("LoRA \(format)", got: got, want: wanted) && ok
+            // Not a check that passes when the file does nothing.
+            let moves = !same(got, plain)
+            // Save memory: the encoder out after its prompts, the transformer out when a new prompt brings it back.
+            model.lowRam = true
+            model.promptsEncoded()
+            _ = try model.textEncoder()
+            let released = model.adaptedModule == nil
+            let reloaded = try pass(model.transformer)
+            let kept = same(reloaded, got)
+            model.lowRam = false
+            print("  \(moves && released && kept ? "✓" : "✗") LoRA \(format), Save memory: "
+                  + (!moves ? "the file changes nothing" : !released ? "the transformer was not released" : kept ? "the same pass on the transformer read again, bit for bit" : "differs on the transformer read again"))
+            ok = moves && released && kept && ok
+        }
+        try model.loras.set([], on: model.adaptedModule)
+        let restored = same(try pass(model.transformer), plain)
+        print("  \(restored ? "✓" : "✗") LoRAs taken off    \(restored ? "the plain pass again, bit for bit" : "differs from the plain pass")")
+        return restored && ok
     }
 
     /// A recording of OpenMOSS's pipeline on a real checkpoint (Engine/Reference/moss_image_reference.py

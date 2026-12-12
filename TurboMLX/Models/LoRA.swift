@@ -32,7 +32,6 @@ nonisolated enum LoRABase: Hashable, Sendable {
     /// FLUX 3 Image Klein (one width, 3072).
     case flux3
     case qwenImage
-    /// MOSS-Image (OpenMOSS, Apache 2.0): the DMD 8-step distillation adapters and the library's.
     case moss
     /// LTX-2.3 and LTX-2.5 (4096 wide); another width is LTX-Video 0.9 or another video model
     /// keyed the same way.
@@ -92,9 +91,12 @@ nonisolated struct LoRAFileInfo: Hashable, Sendable {
     enum ReadError: LocalizedError {
         case unreadable
         case notLoRA
+        /// Another kind of adapter (LoKr, LoHa), which the engine refuses too.
+        case unsupported(String)
 
         var errorDescription: String? {
             switch self {
+            case .unsupported(let kind): "The file is a \(kind) adapter, a kind Turbo MLX does not apply yet."
             case .unreadable: "The file is not a safetensors file."
             case .notLoRA: "The file holds no LoRA matrices: it may be a whole model rather than a LoRA."
             }
@@ -109,6 +111,8 @@ nonisolated struct LoRAFileInfo: Hashable, Sendable {
             guard let (path, matrix) = parse(key) else { continue }
             if matrix == .down { downs[path] = shape } else if matrix == .up { ups[path] = shape }
         }
+        if tensors.keys.contains(where: { $0.contains(".lokr_") }) { throw ReadError.unsupported("LoKr") }
+        if tensors.keys.contains(where: { $0.contains(".hada_w1_") }) { throw ReadError.unsupported("LoHa") }
         guard !downs.isEmpty, !ups.isEmpty else { throw ReadError.notLoRA }
         return LoRAFileInfo(base: base(downs: downs, ups: ups, metadata: metadata), triggerWords: triggerWords(metadata),
                             layers: downs.count)
@@ -181,6 +185,7 @@ nonisolated struct LoRAFileInfo: Hashable, Sendable {
         let note = [metadata["ss_base_model_version"], metadata["modelspec.architecture"], metadata["base_model"]]
             .compactMap { $0?.lowercased() }.joined(separator: " ")
         if note.contains("zimage") || note.contains("z-image") || note.contains("z_image") { return .zImage }
+        if ["moss-image", "moss_image", "moss image", "mossimage"].contains(where: note.contains) { return .moss }
         if note.contains("qwen") { return .qwenImage }
         if note.contains("ltx") { return .ltx(width: ltxWidth(downs)) }
         if ["flux3", "flux.3", "flux-3", "flux_3", "flux 3"].contains(where: note.contains) { return .flux3 }
@@ -191,15 +196,12 @@ nonisolated struct LoRAFileInfo: Hashable, Sendable {
         // Underscored keys were turned into dots above, so names are matched loosely.
         let paths = Array(downs.keys)
         func any(_ test: (String) -> Bool) -> Bool { paths.contains(where: test) }
-        // MOSS-Image's single-stream DiT: the block's `proj` holds separate q/k/v/o and a
-        // SiTU-gated feed-forward. Everything is under `layers.{block}.proj.*`, which the
-        // Z-Image branch below would otherwise claim (Z-Image's layers use `attention.`,
-        // `feed_forward.` and `adaLN_modulation.`, never `proj.q/k/v/o` or `proj.ffn_up_gate`).
-        // Checked before that branch, so MOSS adapters (the 8-step DMD, the library's) select.
-        let mossProjections = [".proj.q", ".proj.k", ".proj.v", ".proj.o", ".proj.ffn_up_gate", ".proj.ffn_down"]
-        if any({ path in path.hasPrefix("layers.") && mossProjections.contains { path.contains($0) } }) {
-            return .moss
-        }
+        // MOSS-Image's blocks hold their layers in `proj` (`layers.0.proj.q`), before Z-Image, whose
+        // blocks are `layers` too (`layers.0.attention.to_q`).
+        if any({ path in
+            let parts = path.split(separator: ".")
+            return parts.count > 3 && parts[0] == "layers" && parts[2] == "proj"
+        }) { return .moss }
         if any({ $0.hasPrefix("layers.") || $0.hasPrefix("noise.refiner") || $0.hasPrefix("context.refiner") || $0.hasPrefix("noise_refiner") || $0.hasPrefix("context_refiner") }) {
             return .zImage
         }

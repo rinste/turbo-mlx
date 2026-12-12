@@ -61,7 +61,7 @@ Sources/TurboEngineCore/      protocol, mflux checkpoint loading, PNG output, th
   Resources/                  SeedVR2's fixed text embedding, as mflux ships it
 VideoOutput.swift             MP4 (H.264 + AAC) with AVAssetWriter, frames as they are decoded
 Fixtures/make_*_fixture.py    build the checkpoint + references `verify` compares against
-                              (make_lora_fixture.py adds LoRA files to three of them)
+                              (make_lora_fixture.py adds LoRA files to five of them)
 Fixtures/export_lora_mappings.py  writes LoRA/LoRAMappingTables.swift from mflux's LoRA mappings
 Fixtures/tokenizers.json      transformers' ids for a corpus of prompts, every family's pipeline
                               (made by make_tokenizer_corpus.py), for `verify-tokenizers`
@@ -143,8 +143,8 @@ are computed a chunk of pixel rows at a time instead (`ChunkedAttention`, 256 MB
 most), the same math to rounding.
 
 `loras` (a list of files, each with a `scale`) puts LoRAs on the transformer of Z-Image, FLUX.2
-Klein, FLUX 3, Qwen-Image and its editor, the families mflux applies them to, and of LTX-2.3 and LTX-2.5
-(both stages, both transformers), as ltx-2-mlx does (`LoRA/`). A file's keys are
+Klein, FLUX 3, Qwen-Image and its editor, the families mflux applies them to, of LTX-2.3 and LTX-2.5
+(both stages, both transformers), as ltx-2-mlx does, and of MOSS-Image (`LoRA/`). A file's keys are
 looked up in mflux's own mappings, exported to `LoRAMappingTables.swift` by
 `Fixtures/export_lora_mappings.py`, once their prefixes (`diffusion_model.`, `transformer.`, …) and
 matrix names (`lora_A`, `lora_down`, `lora.down`, …) are stripped; Kohya's underscored keys are
@@ -152,7 +152,9 @@ read through the same rows, and BFL's fused `qkv` gives the query, key and value
 its up matrix each, as mflux does (and FLUX 3's final modulation, `(shift, scale)` in BFL's files, has
 its halves swapped). A key no row names is taken as it is when it names a linear
 layer of the model (Qwen-Image's `img_in` or `proj_out`, which mflux's mapping leaves out, as it
-does the modulation layers, here mapped too). LTX-2's keys need no table: ltx-2-mlx's renames
+does the modulation layers, here mapped too). MOSS-Image, which mflux does not have, has a small table of
+the engine's own: its LoRAs name the layers as the checkpoint does, some with `q`, `k` and `v` in one `qkv`.
+LTX-2's keys need no table: ltx-2-mlx's renames
 (`to_out.0` → `to_out`, `ff.net.0.proj` → `ff.proj_in`, `linear_1` → `linear1`, …), on whole
 segments and in Kohya's underscored spelling as well, give the names its modules (and the port's)
 have. Each adapted layer then adds `scale · (x·A)·B` to its
@@ -160,8 +162,8 @@ own output (B times alpha / rank when the file has an alpha, as ComfyUI does; lt
 alphas out, which Lightricks' files do not have), as mflux's `LoRALinear` computes it before it
 bakes the sum into re-quantized weights (ltx-2-mlx always bakes it): the engine never bakes, so the quantized
 weights stay as they are, another LoRA or strength only swaps the small matrices (in well under
-a second, without loading the model again), and none gives the model back bit for bit. Qwen-Image
-and LTX-2 put them back on a transformer that Save memory had released. A file
+a second, without loading the model again), and none gives the model back bit for bit. Qwen-Image,
+MOSS-Image and LTX-2 put them back on a transformer that Save memory had released. A file
 whose layers are not the model's, or not of its size, fails the image with a message saying so;
 LoKr and DoRA adapters are refused.
 
@@ -359,6 +361,8 @@ $PY Engine/Fixtures/make_ming_fixture.py       build/fixtures/ming
 $PY Engine/Fixtures/make_seedvr2_fixture.py    build/fixtures/seedvr2
 #    random LoRA files for three of them, with the pass mflux computes with each applied
 $PY Engine/Fixtures/make_lora_fixture.py build/fixtures/zimage build/fixtures/klein build/fixtures/flux3 build/fixtures/qwen-image
+#    and for MOSS-Image, whose reference applies none, each file merged into the weights in NumPy
+$PY Engine/Fixtures/make_lora_fixture.py build/fixtures/moss-image
 
 # 2. The same computations in Swift, no Python: one fixture (it names its family) or all of them
 build/bin/turbo-engine verify build/fixtures/klein
@@ -506,6 +510,11 @@ rotary table, one forward plain, with a long prompt and with block 22 skipped, t
 guidance and without, and the decode. The port matches all of it within 1e-5 but the decode, which
 runs in bf16 here: a random decoder turns rounding into a percent or two of the image, so it passes
 when it is no further from the float32 image than twice the reference's own bf16 decode.
+`make_lora_fixture.py` adds three random LoRA files in the spellings its published ones come in (12 December
+2026: `layers.N.proj.q`, `.k` and `.v` apart, one `proj.qkv`, Kohya's underscores, the last two with the
+layers outside the blocks): the pass with each on is the pass of the weights it was merged into, within
+1e-5, stays bit for bit the same on the transformer Save memory released and read again, and the plain
+pass comes back once they are off. No published LoRA was run on the real weights.
 
 ```bash
 build/moss-venv/bin/python Engine/Fixtures/make_moss_image_fixture.py <pipeline_moss_image.py> build/fixtures/moss-image
