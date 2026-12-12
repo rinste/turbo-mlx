@@ -45,12 +45,13 @@
 <!-- BEGIN -->
 
 <h1>What’s new in Turbo MLX 1.12</h1>
-<p class="lead">AI assistants can use the app, Draw Things’ models join the picker, and LM Studio can write your prompts.</p>
+<p class="lead">AI assistants can use the app, a new model writes exact lettering, and an image can start from a picture.</p>
 
 <section>
   <h2>Let an AI assistant use the app (MCP)</h2>
   <p>Turn on Claude, Codex, Cursor, Windsurf or Gemini CLI in <b>Settings › Agents</b>, then ask it for images, clips, songs, sounds or 3D objects. What it makes lands in your history.</p>
-  <p>Each result now has a number under its thumbnail, so you can say “take the prompt of image 3 and make it with another model”.</p>
+  <p>Each result now has a number under its thumbnail, so you can say “take the prompt of image 3 and make it with another model”, or ask “how many are left?” and “do the clip first”.</p>
+  <p>For scripts and coding agents there is also <b>turbo</b>, a command line: Settings › Agents has the command that sets it up.</p>
 </section>
 
 <section>
@@ -59,13 +60,32 @@
 </section>
 
 <section>
-  <h2>Write your prompts with LM Studio</h2>
-  <p>Jot down the idea in any language and press <b>Write</b>, next to Prompt: a language model running in LM Studio turns it into a full prompt for the model you chose. ⌘Z brings your words back.</p>
+  <h2>Ideogram 4.6</h2>
+  <p>A new model for posters, logos and signs whose words come out right, and for photos. It also edits a picture and leaves the rest of it exactly as it was. Free for personal use, and for commercial use below US$1M of yearly revenue.</p>
 </section>
 
 <section>
-  <h2>Up to three LoRAs together</h2>
-  <p>Combine a person and a style, for instance, each with its own strength. Once you choose a LoRA, the row to add the next one appears under it.</p>
+  <h2>Start from a picture</h2>
+  <p>Z-Image Turbo, Qwen-Image and FLUX.2 Klein take a <b>Starting Image</b>: the new image keeps its layout and colors, and <b>Change</b> sets how far it may move away.</p>
+  <p>FLUX.2 Klein, FLUX 3 Image Klein, Ideogram 4.6 and Qwen-Image Edit now read several reference images: “the person from the first picture in the jacket from the second”. ⌘V pastes a picture into the box.</p>
+</section>
+
+<section>
+  <h2>Help with the prompt</h2>
+  <p><b>Describe</b>, next to a reference image or in the menu of an image in the history, writes the prompt that would make that picture again.</p>
+  <p>With LM Studio running, <b>Write</b>, next to Prompt, turns a few words in any language into a full prompt for the model you chose. ⌘Z brings your words back.</p>
+</section>
+
+<section>
+  <h2>Also new</h2>
+  <ul>
+    <li><b>Up to three LoRAs together</b>, a person and a style for instance, each with its own strength; MOSS-Image takes LoRAs too.</li>
+    <li><b>Before and after:</b> compare an edit or an upscale with the picture it came from (⌥⌘C) and drag the line across it.</li>
+    <li><b>Favorites and search:</b> star the results you want to find again (⌘D), and search the history by prompt, model, LoRA or number.</li>
+    <li><b>Bigger clips:</b> 1080p, 1440p and 4K for LTX, experimental and slow, and a size of your own.</li>
+    <li><b>A light appearance</b>, in Settings › General.</li>
+    <li><b>Sturdier downloads:</b> every file is checked against Hugging Face’s own fingerprint of it.</li>
+  </ul>
 </section>
 
 <footer>

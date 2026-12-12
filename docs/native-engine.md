@@ -162,7 +162,7 @@ Yes, and it is the right direction for this app, but not for the reason one migh
 
 ## Where the time and memory go today
 
-Measured on an M1 Max with mflux 0.20, 1024 × 1024 unless noted (README):
+Measured on an M1 Max with mflux 0.20, 1024 × 1024 unless noted (AGENTS.md):
 
 | Model | Steps | Whole image | ≈ per step |
 |---|---|---|---|

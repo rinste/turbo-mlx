@@ -10,7 +10,7 @@
   },
   "homepage": "https://github.com/rinste/turbo-mlx",
   "repository": "https://github.com/rinste/turbo-mlx",
-  "license": "MIT",
+  "license": "MIT AND LicenseRef-Commons-Clause-1.0",
   "keywords": [
     "mlx",
     "apple-silicon",

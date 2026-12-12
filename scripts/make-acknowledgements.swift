@@ -112,7 +112,8 @@ let bundled: [Component] = [
 var text = """
     Turbo MLX: acknowledgements
 
-    Turbo MLX is free software under the MIT License, © 2026 Stefano Rinaldo:
+    Turbo MLX is © 2026 Stefano Rinaldo. Its source code is available under the
+    MIT License with the Commons Clause, which does not allow selling it:
     https://github.com/rinste/turbo-mlx
 
     It is built on open-source software; thank you to its authors. The models

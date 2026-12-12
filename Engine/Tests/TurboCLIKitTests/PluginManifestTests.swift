@@ -49,7 +49,7 @@ import Testing
             #expect(manifest["name"] as? String == "turbo-mlx", "\(path)")
             #expect(manifest["version"] as? String == version, "\(path) must be at \(version)")
             #expect(manifest["description"] as? String == description, "\(path)")
-            #expect(manifest["license"] as? String == "MIT", "\(path)")
+            #expect(manifest["license"] as? String == "MIT AND LicenseRef-Commons-Clause-1.0", "\(path)")
             let extra = Set(manifest.keys).subtracting(allowed)
             #expect(extra.isEmpty, "\(path) has keys its schema does not allow: \(extra.sorted())")
             if let author = manifest["author"] as? [String: Any] {

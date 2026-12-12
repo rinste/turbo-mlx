@@ -1,7 +1,7 @@
 ---
 name: turbo-mlx
 description: Generates images, short videos with sound, songs, sound effects, 3D objects (GLB) and upscales locally on the user's Mac with the Turbo MLX `turbo` command-line tool (MLX on Apple silicon, nothing leaves the machine). Also lists, downloads and removes its models. Use when the user asks for a picture, illustration, icon, hero image, placeholder art, photo edit, video clip, music, sound effect, 3D model or upscale made on their own Mac, or mentions Turbo MLX or turbo.
-license: MIT
+license: MIT with the Commons Clause (LICENSE at https://github.com/rinste/turbo-mlx)
 compatibility: macOS 15+ on Apple silicon (M1 or later) with the Turbo MLX app installed (it ships the turbo tool); models need 16–64 GB of memory and 3–38 GB of disk each.
 metadata:
   homepage: https://github.com/rinste/turbo-mlx

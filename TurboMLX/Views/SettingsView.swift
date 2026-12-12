@@ -363,7 +363,7 @@ private struct AboutSettings: View {
                 Text("Generates images, and videos with sound, on your Mac’s GPU with MLX. Models download from Hugging Face and stay on your computer: prompts, images and videos never leave your Mac, unless Settings › Apps sends them to LM Studio or Draw Things on another computer.")
                     .foregroundStyle(.secondary)
                 LabeledContent("Source code") {
-                    Link("MIT License · GitHub", destination: URL(string: "https://github.com/rinste/turbo-mlx")!)
+                    Link("MIT + Commons Clause · GitHub", destination: URL(string: "https://github.com/rinste/turbo-mlx")!)
                 }
             }
             #if !SEALED

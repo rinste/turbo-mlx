@@ -19,7 +19,7 @@
 # this script and attach both files to a GitHub release tagged with the same version (v1.1 for
 # 1.1), not a pre-release. Publishing it is what ships the update: the app reads the appcast.xml
 # of the latest release. Signing the feed uses Sparkle's private key in the keychain (made once
-# by generate_keys; keep a copy of it, see README).
+# by generate_keys; keep a copy of it, see AGENTS.md).
 set -euo pipefail
 
 cd "${0:A:h}/.."

@@ -58,7 +58,7 @@ Passes per image (steps × guidance passes) and relative work at 1024 × 1024:
 | Ming-Image 0.1 | 6.15 B | 12 (11 evaluated) | 1 (guidance off) | 11 | 4.2 |
 | Qwen-Image 2512 | 20 B | 20 | 2 (CFG 4) | 40 | 50 |
 
-The measured times fit: Klein ~30 s and Z-Image ~100 s on an M1 Max (README) against a
+The measured times fit: Klein ~30 s and Z-Image ~100 s on an M1 Max (AGENTS.md) against a
 predicted ratio of 3–3.4; Ming-Image 76 s at 1024 × 576, which is 2304 tokens (predicted
 ~75 s). By the same model Qwen-Image 2512 needs about 15 × Z-Image's time at equal
 resolution: tens of minutes on an M1 Max, minutes on an M4 or M5 Max. That single row is
