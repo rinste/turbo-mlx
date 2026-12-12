@@ -4,22 +4,31 @@ import Security
 /// The Hugging Face access token, for gated or private repositories (the catalog's models need
 /// none): `HF_TOKEN` when the app was started with one, else the one saved in Settings → Models,
 /// kept in the keychain, else, in the GitHub build, the one the huggingface CLI saved in
-/// `~/.cache/huggingface/token`, which the sealed build's sandbox cannot read.
+/// `~/.cache/huggingface/token`, which the sealed build's sandbox cannot read. The `turbo`
+/// command-line tool, which runs outside the sandbox, skips the keychain: the item is the app's,
+/// and another program reading it would stop on a keychain-access dialog.
 nonisolated enum HuggingFaceToken {
     private static let service = "io.github.rinste.TurboMLX.huggingface"
     private static let account = "access-token"
 
     static var current: String? {
         let environment = ProcessInfo.processInfo.environment
+        return pick(environment: environment, sandboxed: environment["APP_SANDBOX_CONTAINER_ID"] != nil, saved: { saved }, file: {
+            #if SEALED
+            return nil
+            #else
+            let file = ModelFolder.realHome.appending(path: ".cache/huggingface/token")
+            let stored = (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return stored.isEmpty ? nil : stored
+            #endif
+        })
+    }
+
+    /// The token from these sources, in this order; the keychain only inside the sandbox.
+    static func pick(environment: [String: String], sandboxed: Bool, saved: () -> String?, file: () -> String?) -> String? {
         if let token = environment["HF_TOKEN"] ?? environment["HUGGING_FACE_HUB_TOKEN"], !token.isEmpty { return token }
-        if let saved { return saved }
-        #if SEALED
-        return nil
-        #else
-        let file = ModelFolder.realHome.appending(path: ".cache/huggingface/token")
-        let stored = (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return stored.isEmpty ? nil : stored
-        #endif
+        if sandboxed, let saved = saved() { return saved }
+        return file()
     }
 
     /// The token saved in Settings, if any.

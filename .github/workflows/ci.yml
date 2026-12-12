@@ -1,0 +1,184 @@
+# What every change is checked against:
+#
+#   agent-plugin  the turbo-mlx plugin as each coding agent installs it: Claude Code's validator,
+#                 the Agent Skills spec (skills-ref), and real installs from this checkout in
+#                 Claude Code, the Copilot CLI, Codex, the Gemini CLI and `npx skills`, each in a
+#                 throwaway home, with no account and no model call.
+#   macos         the engine package's tests (the turbo tool's logic, the catalog against the
+#                 engine, the skill's examples against the tool), then the app as it ships: the
+#                 GitHub build with turbo inside, run from the bundle, and the sealed build without
+#                 it. mlx-swift needs Swift 6.3 (Xcode 26.4 or later), hence the macOS 26 image.
+#                 The runners have no models and too little memory for one, so nothing is generated:
+#                 the tests drive the tool against a scripted engine instead.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  agent-plugin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DO_NOT_TRACK: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Claude Code validates the marketplace and the plugin
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash -s 2.1.332
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          claude plugin validate . --strict
+          claude plugin validate ./plugins/turbo-mlx --strict
+
+      - name: Claude Code installs it and finds the skill
+        run: |
+          export HOME="$RUNNER_TEMP/claude-home" && mkdir -p "$HOME"
+          claude plugin marketplace add "$GITHUB_WORKSPACE"
+          claude plugin install turbo-mlx@turbo-mlx
+          claude plugin details turbo-mlx | tee details.txt
+          grep -E "Skills \(1\)" details.txt
+          grep -E "turbo-mlx" details.txt
+
+      - name: The skill follows the Agent Skills specification
+        run: |
+          pip install --quiet "git+https://github.com/agentskills/agentskills@83021e2be457a9b6679148719c1f6074f0ad975e#subdirectory=skills-ref"
+          skills-ref validate plugins/turbo-mlx/skills/turbo-mlx
+
+      - name: Copilot CLI installs it and finds the skill
+        run: |
+          npm install --global --silent @github/copilot@1.0.119
+          export COPILOT_HOME="$RUNNER_TEMP/copilot-home"
+          copilot plugin marketplace add "$GITHUB_WORKSPACE"
+          copilot plugin install turbo-mlx@turbo-mlx | tee install.txt
+          grep -E "Installed 1 skill" install.txt
+          copilot plugin list | grep -E "turbo-mlx@turbo-mlx"
+
+      - name: Codex installs it
+        run: |
+          npm install --global --silent @openai/codex@0.173.0
+          export CODEX_HOME="$RUNNER_TEMP/codex-home" && mkdir -p "$CODEX_HOME"
+          codex plugin marketplace add "$GITHUB_WORKSPACE"
+          codex plugin add turbo-mlx@turbo-mlx
+          codex plugin list --marketplace turbo-mlx --json | tee codex.json
+          grep -E '"turbo-mlx' codex.json
+          find "$CODEX_HOME" -path "*turbo-mlx*" -name SKILL.md | grep .
+
+      - name: Gemini CLI installs the skill
+        run: |
+          npm install --global --silent @google/gemini-cli@0.72.0
+          export HOME="$RUNNER_TEMP/gemini-home" && mkdir -p "$HOME"
+          gemini skills install "$GITHUB_WORKSPACE/plugins/turbo-mlx/skills/turbo-mlx" --consent
+          find "$HOME" -path "*turbo-mlx*" -name SKILL.md | grep .
+
+      - name: npx skills finds it and installs it for several agents
+        run: |
+          mkdir -p "$RUNNER_TEMP/project" && cd "$RUNNER_TEMP/project"
+          npx --yes skills@1.10.0 add "$GITHUB_WORKSPACE" --list | tee list.txt
+          grep -E "turbo-mlx" list.txt
+          npx --yes skills@1.10.0 add "$GITHUB_WORKSPACE" --skill turbo-mlx -a claude-code -a codex -a cursor -y --copy
+          test -f .claude/skills/turbo-mlx/SKILL.md
+          test -f .agents/skills/turbo-mlx/SKILL.md
+          test -f .agents/skills/turbo-mlx/references/models.md
+
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Select the newest Xcode
+        run: |
+          xcode=$(ls /Applications | grep -E '^Xcode_[0-9.]+\.app$' | sort -V | tail -1)
+          sudo xcode-select -s "/Applications/$xcode"
+          xcodebuild -version
+          swift --version
+
+      - uses: actions/cache@v5
+        with:
+          path: |
+            Engine/.build
+            build/engine
+          key: engine-${{ runner.os }}-${{ hashFiles('Engine/Package.resolved') }}-${{ hashFiles('Engine/Sources/TurboEngineCore/**') }}
+          restore-keys: |
+            engine-${{ runner.os }}-${{ hashFiles('Engine/Package.resolved') }}-
+
+      - name: Engine package tests (turbo's logic, the catalog against the engine, the skill's examples)
+        working-directory: Engine
+        run: swift test --parallel
+
+      - name: Build the app (GitHub build), which builds and embeds turbo-engine and turbo
+        run: |
+          xcodebuild -quiet -project TurboMLX.xcodeproj -scheme TurboMLX -configuration Debug \
+            -destination "platform=macOS,arch=arm64" -derivedDataPath build/app \
+            -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO build
+          app="build/app/Build/Products/Debug/Turbo MLX.app"
+          test -x "$app/Contents/MacOS/turbo-engine"
+          test -x "$app/Contents/MacOS/turbo"
+          echo "APP=$app" >> "$GITHUB_ENV"
+
+      - name: turbo runs from the app bundle
+        run: |
+          turbo="$APP/Contents/MacOS/turbo"
+          "$turbo" --version
+          "$turbo" --help | grep -q "turbo generate"
+          "$turbo" doctor --json | tee doctor.json
+          python3 - <<'EOF'
+          import json
+          report = json.load(open("doctor.json"))
+          assert report["engine"].startswith("turbo-engine"), report
+          assert report["metal_library"].endswith("mlx-swift_Cmlx.bundle"), report["metal_library"]
+          assert report["memory_gb"] > 0
+          EOF
+          "$turbo" models --json > models.json
+          python3 -c "import json; rows = json.load(open('models.json')); assert len(rows) >= 17, len(rows); print(len(rows), 'models')"
+          "$turbo" --version | grep "Turbo MLX"
+          # Linked onto a PATH and called by name, it still finds its Metal library through the link.
+          "$turbo" link "$RUNNER_TEMP/bin"
+          PATH="$RUNNER_TEMP/bin:$PATH" turbo doctor --json > linked.json
+          grep mlx-swift_Cmlx.bundle linked.json
+          # A reader that is gone before it writes (as `| head -1` soon is) does not make it crash.
+          "$turbo" models --json | (exec 0<&-; sleep 2)
+          test "${PIPESTATUS[0]}" = 0
+          # A model not downloaded: nothing on stdout, and the reason with its exit code. Memory is
+          # judged first, and the runners' 7 GB hold no model: exit 4; on a Mac with 16 GB, exit 3
+          # with the command that downloads it.
+          set +e
+          "$turbo" generate z-image-turbo-mflux-q4 "a lighthouse" --models-dir "$RUNNER_TEMP/empty" > out.txt 2> err.txt
+          code=$?
+          set -e
+          cat err.txt
+          test ! -s out.txt
+          if python3 -c "import json, sys; sys.exit(0 if json.load(open('doctor.json'))['memory_gb'] >= 16 else 1)"; then
+            test "$code" = 3
+            grep -q "turbo download mflux-community/z-image-turbo-mflux-q4" err.txt
+          else
+            test "$code" = 4
+            grep -q "needs a Mac with more memory" err.txt
+          fi
+
+      - name: Build the sealed app, which must not carry turbo
+        run: |
+          xcodebuild -quiet -project TurboMLX.xcodeproj -scheme "TurboMLX Sealed" -configuration Debug \
+            -destination "platform=macOS,arch=arm64" -derivedDataPath build/app \
+            -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO build
+          sealed="build/app/Build/Products/Debug-Sealed/Turbo MLX.app"
+          test -x "$sealed/Contents/MacOS/turbo-engine"
+          test ! -e "$sealed/Contents/MacOS/turbo"

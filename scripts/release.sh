@@ -102,6 +102,19 @@ if codesign -d --entitlements - "$APP/Contents/MacOS/turbo-mlx-mcp" 2>/dev/null 
   exit 1
 fi
 
+# The command-line tool: beside the engine, signed for notarization, and without the sandbox (a
+# shell cannot start a tool that inherits one).
+[[ -x "$APP/Contents/MacOS/turbo" ]] || {
+  print -u2 "turbo is missing from the app: the Embed turbo-engine phase failed, see the archive log"
+  exit 1
+}
+codesign -dvv "$APP/Contents/MacOS/turbo" 2>&1 | grep -E "Authority=Developer ID|flags"
+if codesign -d --entitlements - "$APP/Contents/MacOS/turbo" 2>/dev/null | grep -qE "app-sandbox|security.inherit"; then
+  print -u2 "turbo is signed with the sandbox's entitlements: it would not run from a terminal"
+  exit 1
+fi
+"$APP/Contents/MacOS/turbo" --version || { print -u2 "turbo does not run"; exit 1 }
+
 step "Notarizing (profile $PROFILE)"
 ditto -c -k --keepParent "$APP" "$OUT/notarize.zip"
 notarize "$OUT/notarize.zip"

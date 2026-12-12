@@ -4,8 +4,14 @@ import Foundation
 /// and local folders.
 nonisolated struct ModelLocator: Sendable {
     /// The hub cache of the models folder (`ModelFolder`): by default the one the huggingface CLI,
-    /// mflux and other tools share, or the sealed build's in its container.
-    var hubCache: URL { ModelFolder.hubCache }
+    /// mflux and other tools share, or the sealed build's in its container. The command-line tool
+    /// names its own: it runs outside the sandbox, where the app's bookmark does not open.
+    var hubCache: URL { customHub ?? ModelFolder.hubCache }
+    private let customHub: URL?
+
+    init(hubCache: URL? = nil) {
+        customHub = hubCache
+    }
 
     /// The folder holding a complete copy of the model, or nil if it still has to be downloaded.
     /// A family with a companion checkpoint (LTX-2's text encoder) needs that one too.

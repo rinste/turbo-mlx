@@ -4,7 +4,10 @@
 # The app's build runs this (scripts/embed-engine.sh) to embed the engine in the bundle; by hand it
 # gives a binary for `turbo-engine verify`.
 #
-# Usage: scripts/build-engine.sh                 -> build/bin/turbo-engine
+# It builds `turbo`, the command-line tool (Engine/Sources/turbo), beside it, unless
+# TURBO_MLX_SKIP_CLI=1 (the sealed build, which cannot carry an unsandboxed tool).
+#
+# Usage: scripts/build-engine.sh                 -> build/bin/turbo-engine and build/bin/turbo
 #        scripts/build-engine.sh path/to/bin      -> that directory instead
 #        scripts/build-engine.sh path/to/bin path/to/resources
 #                                                -> the resource bundles go there instead of next to
@@ -44,6 +47,17 @@ step "Building turbo-engine (Release)"
 
 BIN=$(find "$PRODUCTS" -maxdepth 1 -type f -name turbo-engine | head -1)
 [[ -n "$BIN" ]] || { print -u2 "turbo-engine was not produced; see the xcodebuild output"; exit 1 }
+
+CLI=""
+if [[ "${TURBO_MLX_SKIP_CLI:-0}" != 1 ]]; then
+  step "Building turbo (Release)"
+  # The same package and derived data: only the tool's own sources compile again.
+  (cd Engine && xcodebuild -quiet -scheme turbo -configuration Release \
+    -destination "platform=macOS,arch=arm64" -derivedDataPath "../$DERIVED" \
+    -skipPackagePluginValidation -skipMacroValidation build)
+  CLI=$(find "$PRODUCTS" -maxdepth 1 -type f -name turbo | head -1)
+  [[ -n "$CLI" ]] || { print -u2 "turbo was not produced; see the xcodebuild output"; exit 1 }
+fi
 bundles=( "$PRODUCTS"/*.bundle(N:t) )
 made+=( $bundles )
 print -l ${(ou)made} > "$MADE"
@@ -51,6 +65,11 @@ print -l ${(ou)made} > "$MADE"
 step "Installing to $DEST"
 mkdir -p "$DEST" "$RESOURCES"
 install -m 755 "$BIN" "$DEST/turbo-engine"
+if [[ -n "$CLI" ]]; then
+  install -m 755 "$CLI" "$DEST/turbo"
+else
+  rm -f "$DEST/turbo"
+fi
 # The resource bundles sit next to the binary in the products folder, mlx-swift's Metal library
 # (mlx-swift_Cmlx.bundle) among them. MLX looks for them next to the binary, then in the
 # resources of the main bundle: Contents/Resources when the engine runs from inside the app.
@@ -62,7 +81,7 @@ done
 for name in ${made:|bundles}; do
   rm -rf -- "${RESOURCES:?}/$name"
 done
-print "Installed: $DEST/turbo-engine"
+print "Installed: $DEST/turbo-engine${CLI:+ and $DEST/turbo}"
 if [[ $# -eq 0 ]]; then
   print "Check a port with $DEST/turbo-engine verify <fixture> (Engine/README.md)."
 fi
