@@ -141,8 +141,10 @@ xcrun stapler staple "$DMG"
 step "Update feed"
 scripts/make-appcast.sh "$DMG"
 
-# The first launch of the new version opens the What's New window, with the page on GitHub.
-curl -fsL "https://raw.githubusercontent.com/rinste/turbo-mlx/main/news/index.html" 2>/dev/null | grep -qF "$VERSION" ||
-  print -u2 "Note: the news on GitHub do not name $VERSION. Push news/index.html to main before publishing the release."
+# The first launch of the new version opens the What's New window, with the page on GitHub; older
+# copies that open it offer the update when its title names this version.
+curl -fsL "https://raw.githubusercontent.com/rinste/turbo-mlx/main/news/index.html" 2>/dev/null |
+  grep -E "<h1[^>]*>[^<]*Turbo MLX ${VERSION//./\\.}([^.0-9]|$)" >/dev/null ||
+  print -u2 "Note: the title of the news on GitHub does not name Turbo MLX $VERSION. Push news/index.html to main before publishing the release."
 
 step "Done: $DMG and $OUT/appcast.xml, for a release tagged v$VERSION"

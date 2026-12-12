@@ -9,8 +9,9 @@ enum WindowID {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let model = AppModel()
+    /// Before the model, which starts Sparkle (`NewsBoard.isNewCopy`).
     let news = NewsBoard()
+    let model = AppModel()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Writing to a worker that just died must fail with an error, not kill the app.
@@ -76,9 +77,10 @@ struct TurboMLXApp: App {
         }
         .defaultSize(width: 640, height: 640)
 
-        // Opened by ContentView at launch, when NewsBoard says so: never restored by macOS.
+        // Opened by ContentView after an update, when NewsBoard says so: never restored by macOS.
         Window("What’s New", id: WindowID.news) {
             NewsView()
+                .environment(delegate.model)
                 .environment(delegate.news)
                 .frame(minWidth: 480, minHeight: 360)
         }

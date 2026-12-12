@@ -350,8 +350,9 @@ it, checks its signature and restarts with it. Settings → About can let it do 
 or turn the checks off; *Turbo MLX → Check for Updates* looks at any time. Versions before 1.1
 only point to the download page.
 
-The *What's New* window opens with the app and tells what is new. Untick *Show at startup* to see
-it only once after each update; *Turbo MLX → What's New* opens it at any time.
+The *What's New* window opens once after each update and tells what is new; *Turbo MLX → What's
+New* opens it at any time. If it tells about a version newer than yours, the update is offered
+there and then.
 
 Every image and clip says in its metadata that it was made with AI, as the EU AI Act asks of
 generated media: *Created using Generative AI* when it came from a prompt, *Edited using
@@ -581,13 +582,15 @@ SwiftUI ── JSON lines (stdin/stdout) ──▶ turbo-engine serve ──▶ 
   the maintainer's keychain. Keep a copy of that key (`generate_keys -x <file>`, then somewhere
   safe): an update signed with any other key is refused by every copy of the app already out there.
   Sparkle compares build numbers, so `CURRENT_PROJECT_VERSION` must grow with every release.
-- **What's New.** The window shows `news/index.html`, read at launch from the `main` branch on
+- **What's New.** The window shows `news/index.html`, read when it opens from the `main` branch on
   GitHub (`Services/NewsBoard.swift`, `Views/NewsView.swift`): editing that file changes what
   every copy of the app shows within about five minutes, with no release. It is a plain page
   with its style inside and its pictures next to it; scripts do not run and links open in the
-  browser. The window opens at each launch while *Show at startup* is on, and at the first launch
-  of each new build (`CFBundleVersion`) even when it is off; offline, or with the file empty, it
-  stays shut. Since a push to `main` is public at once, push the news of a version right before
+  browser. The window opens by itself at the first launch of each new build (`CFBundleVersion`),
+  not of a new copy; offline, or with the file empty, it stays shut and the news wait for the next
+  launch. When the page's `<h1>` names a version newer than the app's (“Turbo MLX 1.12”), Sparkle
+  looks for it silently and offers it if the feed has it, so news pushed ahead of their release
+  offer nothing. Since a push to `main` is public at once, push the news of a version right before
   publishing it. `TURBO_MLX_NEWS` shows another page, to try one before the push: serve the
   folder (`python3 -m http.server --bind 127.0.0.1 --directory news`) and open the app with
   `open -n --env TURBO_MLX_NEWS=http://127.0.0.1:8000/index.html "path/to/Turbo MLX.app"`.

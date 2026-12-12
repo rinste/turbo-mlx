@@ -1,22 +1,20 @@
 import SwiftUI
 import WebKit
 
-/// The What's New window: the page of `NewsBoard`, and under it whether it opens at startup.
+/// The What's New window: the page of `NewsBoard`. When the page tells about a version newer than
+/// this one, the update is offered over it.
 struct NewsView: View {
+    @Environment(AppModel.self) private var app
     @Environment(NewsBoard.self) private var news
     @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
-        @Bindable var news = news
         VStack(spacing: 0) {
             page
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(nsColor: .textBackgroundColor))
             Divider()
             HStack {
-                Toggle("Show at startup", isOn: $news.showsAtLaunch)
-                    .toggleStyle(.checkbox)
-                    .help("The window also opens once after each update, whatever this says")
                 Spacer()
                 Button("Close", action: close)
                     .keyboardShortcut(.defaultAction)
@@ -33,7 +31,11 @@ struct NewsView: View {
         }
         .task { await news.refresh() }
         .onChange(of: news.content, initial: true) {
-            if case .page = news.content { news.markSeen() }
+            guard case .page = news.content else { return }
+            news.markSeen()
+            #if !SEALED
+            if news.announcesUpdate { app.updater.offerUpdate() }
+            #endif
         }
     }
 

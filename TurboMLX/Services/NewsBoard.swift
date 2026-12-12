@@ -3,8 +3,7 @@ import Observation
 
 /// What the What's New window shows: `news/index.html` of the repository, read from GitHub's main
 /// branch, so that editing that file changes what every copy of the app shows, with no release.
-/// The window opens at launch while *Show at startup* is on, and at the first launch of each new
-/// build even when it is off.
+/// The window opens by itself once after each update, and from the menu at any time.
 @Observable
 final class NewsBoard {
     enum Content: Equatable {
@@ -20,28 +19,42 @@ final class NewsBoard {
         ?? URL(string: "https://raw.githubusercontent.com/rinste/turbo-mlx/main/news/index.html")!
 
     private enum Keys {
-        static let showsAtLaunch = "news.showsAtLaunch"
         static let seenBuild = "news.seenBuild"
+        /// Sparkle's, there since a copy's first launch: it tells an update from 1.11 or earlier,
+        /// which had no news, from a new copy.
+        static let lastUpdateCheck = "SULastCheckTime"
     }
 
     private(set) var content = Content.loading
 
-    var showsAtLaunch = UserDefaults.standard.object(forKey: Keys.showsAtLaunch) as? Bool ?? true {
-        didSet { UserDefaults.standard.set(showsAtLaunch, forKey: Keys.showsAtLaunch) }
-    }
-
+    /// This copy has never run on this Mac: there is no update to tell about. Read before Sparkle
+    /// starts (AppDelegate makes this object first).
+    @ObservationIgnored private let isNewCopy = UserDefaults.standard.string(forKey: Keys.seenBuild) == nil
+        && UserDefaults.standard.object(forKey: Keys.lastUpdateCheck) == nil
     @ObservationIgnored private var launched = false
     @ObservationIgnored private var isLoading = false
     @ObservationIgnored private var loadedAt: Date?
 
     private static let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
+    private static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
 
-    /// Whether the window opens by itself, asked once per launch. The page is read first: offline
-    /// the window stays shut, and the news of an update wait for the next launch.
+    /// The page's title names a version newer than this one ("What’s new in Turbo MLX 1.12"): there
+    /// is an update to offer. A message whose title names none is only a message.
+    var announcesUpdate: Bool {
+        guard case .page(let html) = content, let version = Self.version,
+              let title = html.replacing(/(?s)<!--.*?-->/, with: "").firstMatch(of: /<h1[^>]*>[^<]*Turbo MLX (\d+(?:\.\d+)+)/)
+        else { return false }
+        return String(title.1).compare(version, options: .numeric) == .orderedDescending
+    }
+
+    /// Whether the window opens by itself, asked once per launch: after an update, until its news
+    /// have been seen. The page is read first: offline the window stays shut, and the news wait for
+    /// the next launch.
     func opensAtLaunch() async -> Bool {
         guard !launched else { return false }
         launched = true
-        guard showsAtLaunch || UserDefaults.standard.string(forKey: Keys.seenBuild) != Self.build else { return false }
+        if isNewCopy { markSeen() }
+        guard UserDefaults.standard.string(forKey: Keys.seenBuild) != Self.build else { return false }
         await load()
         if case .page = content { return true }
         return false

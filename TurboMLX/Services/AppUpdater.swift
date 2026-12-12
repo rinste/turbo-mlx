@@ -13,6 +13,8 @@ import Sparkle
 @Observable
 final class AppUpdater {
     @ObservationIgnored private let controller: SPUStandardUpdaterController
+    /// Sparkle holds its delegate weakly.
+    @ObservationIgnored private let offer = UpdateOffer()
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
 
     /// False while a check or an update is under way.
@@ -22,7 +24,7 @@ final class AppUpdater {
     private(set) var installsAutomatically = false
 
     init() {
-        controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: offer, userDriverDelegate: nil)
         let updater = controller.updater
         let changed: @Sendable () -> Void = { [weak self] in Task { @MainActor in self?.refresh() } }
         observations = [
@@ -36,6 +38,14 @@ final class AppUpdater {
     /// Turbo MLX → Check for Updates, and Check Now: Sparkle says what it found, "up to date" too.
     func checkForUpdates() {
         controller.checkForUpdates(nil)
+    }
+
+    /// The What's New window tells about a newer version: Sparkle's window opens on it, if it can be
+    /// had. Nothing shows otherwise: its news may come out before its release, the user may have
+    /// skipped it, the Mac may be offline.
+    func offerUpdate() {
+        guard !controller.updater.sessionInProgress else { return }
+        controller.updater.checkForUpdateInformation()
     }
 
     func setChecksAutomatically(_ on: Bool) {
@@ -54,6 +64,14 @@ final class AppUpdater {
         canCheckForUpdates = updater.canCheckForUpdates
         checksAutomatically = updater.automaticallyChecksForUpdates
         installsAutomatically = updater.automaticallyDownloadsUpdates
+    }
+}
+
+/// Turns a silent check that found an update into one the user sees.
+private final class UpdateOffer: NSObject, SPUUpdaterDelegate {
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
+        // Finding nothing is an error too.
+        if updateCheck == .updateInformation, error == nil { updater.checkForUpdates() }
     }
 }
 #endif
