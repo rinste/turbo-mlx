@@ -288,10 +288,6 @@ final class HistoryStore {
         if customOrder.contains(where: ids.contains) { saveOrder() }
     }
 
-    func removeAll() {
-        remove(Set(items.map(\.id)))
-    }
-
     private func save() {
         do {
             try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)

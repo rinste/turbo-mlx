@@ -177,13 +177,31 @@ final class AppModel {
     @ObservationIgnored var pointedHistoryItem: HistoryItem.ID?
 
     /// The search and Favorites Only in the strip's header.
-    var historyFilter = HistoryFilter()
+    var historyFilter = HistoryFilter() {
+        didSet { if historyFilter != oldValue { madeWhileFiltered = [] } }
+    }
+
+    /// The items made since the filter last changed, which the strip shows whatever they are: a
+    /// generation that went out of sight as it finished would look lost.
+    private var madeWhileFiltered: Set<HistoryItem.ID> = []
 
     /// The history left to right, as the strip shows it and ⌘[ ⌘] walk it: what the filter lets through.
     var arrangedHistory: [HistoryItem] {
         let arranged = history.arranged(historyOrder)
         guard historyFilter.isActive else { return arranged }
-        return arranged.filter(historyFilter.admits)
+        return arranged.filter(stripShows)
+    }
+
+    private func stripShows(_ item: HistoryItem) -> Bool {
+        madeWhileFiltered.contains(item.id)
+            || historyFilter.admits(item, number: history.number(of: item), loraNames: loraNames(of: item))
+    }
+
+    /// The names of an item's LoRAs, as the app shows them: one of Draw Things' as Draw Things names it.
+    func loraNames(of item: HistoryItem) -> [String] {
+        (item.request.loras ?? []).map {
+            LocalApp.drawThings.owns(item.modelID) ? LocalAppCatalog.shared.drawThingsLoRA(file: $0.file).name : $0.name
+        }
     }
 
     /// A drag in the strip: `id` goes where `target` is, and the strip keeps the custom order from
@@ -938,6 +956,7 @@ final class AppModel {
             let still = job.outputURL.deletingPathExtension().appendingPathExtension("png")
             if (try? SongWaveform.write(of: job.outputURL, to: still)) != nil { poster = still.lastPathComponent }
         }
+        if historyFilter.isActive { madeWhileFiltered.insert(job.id) }
         // The job's ID, so that a job being looked at stays in view as its image or clip.
         history.add(HistoryItem(
             id: job.id,
@@ -1045,7 +1064,7 @@ final class AppModel {
         // An item the filter hides, still on show (picked before the search): a step goes to the
         // nearest one the strip shows on that side, and none past the ends.
         if let item = displayedItem, !entries.contains(.item(item.id)) {
-            let before = history.arranged(historyOrder).prefix { $0.id != item.id }.filter(historyFilter.admits).count
+            let before = history.arranged(historyOrder).prefix { $0.id != item.id }.filter(stripShows).count
             current = offset > 0 ? before : before - 1
             guard entries.indices.contains(current - offset) else { return }
         }
@@ -1065,22 +1084,26 @@ final class AppModel {
     func delete(_ items: [HistoryItem]) {
         let ids = Set(items.map(\.id))
         let arranged = history.arranged(historyOrder)
-        let filter = historyFilter
         if let shown = displayedItem, ids.contains(shown.id),
            let index = arranged.firstIndex(where: { $0.id == shown.id }) {
-            let right = arranged[(index + 1)...].first { !ids.contains($0.id) && filter.admits($0) }
-            let left = arranged[..<index].last { !ids.contains($0.id) && filter.admits($0) }
+            let right = arranged[(index + 1)...].first { !ids.contains($0.id) && stripShows($0) }
+            let left = arranged[..<index].last { !ids.contains($0.id) && stripShows($0) }
             viewer = (right ?? left).map { .item($0.id) } ?? .live
         }
         history.remove(ids)
     }
 
-    /// Everything goes, what the filter hides included (the dialog counts it all), and the filter
-    /// with it: there is nothing left to search.
+    /// What Clear History moves to the Trash: all but the favorites, starred not to be lost.
+    var clearableHistory: [HistoryItem] {
+        history.items.filter { !$0.isFavorite }
+    }
+
+    /// All but the favorites goes, what the filter hides included (the dialog counts it all), and
+    /// the filter with it.
     func clearHistory() {
-        viewer = .live
+        if displayedItem?.isFavorite != true { viewer = .live }
         historyFilter = HistoryFilter()
-        history.removeAll()
+        history.remove(Set(clearableHistory.map(\.id)))
     }
 
     /// A generation's prompt blocks, model and settings, as the controls should show them. Its seed

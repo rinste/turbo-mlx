@@ -274,15 +274,14 @@ private struct HistorySettings: View {
             }
             Section {
                 Button("Clear History…", role: .destructive) { confirmsClear = true }
-                    .disabled(app.history.items.isEmpty)
+                    .disabled(app.clearableHistory.isEmpty)
+            } footer: {
+                Text("Clearing the history keeps your favorites.")
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
-        .confirmationDialog("Clear the history?", isPresented: $confirmsClear) {
-            Button("Move \(app.history.items.count) Items to the Trash", role: .destructive) { app.clearHistory() }
-        } message: {
-            Text("The images and clips go to the Trash, so you can still recover them from Finder.")
-        }
+        .clearHistoryDialog(isPresented: $confirmsClear)
     }
 }
 

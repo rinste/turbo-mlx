@@ -57,7 +57,7 @@ struct HistoryStrip: View {
                 // the right, so they stay put while the count beside History changes with the filter.
                 if !app.history.items.isEmpty || filter.isActive {
                     SearchField(text: $app.historyFilter.search, prompt: "Search",
-                                help: "Find items by their prompt, negative prompt, lyrics, LoRA or model. Escape clears it.")
+                                help: "Find items by their prompt, negative prompt, lyrics, LoRA or model, or by their number, as #3. Escape clears it.")
                         .frame(width: 160)
                     Toggle(isOn: $app.historyFilter.favoritesOnly) {
                         Label("Favorites Only", systemImage: filter.favoritesOnly ? "star.fill" : "star")
@@ -76,7 +76,7 @@ struct HistoryStrip: View {
                         .disabled(!app.isBusy)
                     Divider()
                     Button("Clear History…", role: .destructive) { confirmsClear = true }
-                        .disabled(app.history.items.isEmpty)
+                        .disabled(app.clearableHistory.isEmpty)
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -166,15 +166,28 @@ struct HistoryStrip: View {
             scrollBarHeight = Self.currentScrollBarHeight
         }
         .background(.background)
-        .confirmationDialog(
-            "Clear the history?",
-            isPresented: $confirmsClear
-        ) {
-            Button("Move \(app.history.items.count) Images to the Trash", role: .destructive) {
-                app.clearHistory()
-            }
+        .clearHistoryDialog(isPresented: $confirmsClear)
+    }
+}
+
+extension View {
+    /// Asks before Clear History, from the strip and from Settings › History.
+    func clearHistoryDialog(isPresented: Binding<Bool>) -> some View {
+        modifier(ClearHistoryDialog(isPresented: isPresented))
+    }
+}
+
+private struct ClearHistoryDialog: ViewModifier {
+    @Environment(AppModel.self) private var app
+    @Binding var isPresented: Bool
+
+    func body(content: Content) -> some View {
+        let count = app.clearableHistory.count
+        let keeps = app.history.items.count > count
+        content.confirmationDialog("Clear the history?", isPresented: $isPresented) {
+            Button("Move \(count) \(count == 1 ? "Item" : "Items") to the Trash", role: .destructive) { app.clearHistory() }
         } message: {
-            Text("The images go to the Trash, so you can still recover them from Finder.")
+            Text((keeps ? "Your favorites stay in the history. " : "") + "What goes to the Trash can still be recovered from Finder.")
         }
     }
 }
@@ -195,6 +208,8 @@ private struct SearchField: NSViewRepresentable {
         field.placeholderString = prompt
         field.setAccessibilityLabel(prompt)
         field.delegate = context.coordinator
+        field.target = context.coordinator
+        field.action = #selector(Coordinator.search)
         return field
     }
 
@@ -206,7 +221,8 @@ private struct SearchField: NSViewRepresentable {
 
     /// Every key filters at once, and so do Escape and the clear button: the field tells of each
     /// change as it happens, where its action comes a moment later and an update of the strip in
-    /// between would put the older text back.
+    /// between would put the older text back. The action is for VoiceOver: pressed by it, the clear
+    /// button of a field without the keyboard tells in no other way.
     final class Coordinator: NSObject, NSSearchFieldDelegate {
         var text: Binding<String>
 
@@ -216,7 +232,11 @@ private struct SearchField: NSViewRepresentable {
 
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSSearchField else { return }
-            text.wrappedValue = field.stringValue
+            search(field)
+        }
+
+        @objc func search(_ field: NSSearchField) {
+            if text.wrappedValue != field.stringValue { text.wrappedValue = field.stringValue }
         }
     }
 }

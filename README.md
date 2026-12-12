@@ -113,8 +113,9 @@ models want more, see the table) and room on the disk for the models you pick.
 - **Favorites and search.** Star the ones you want to find again, from their menu, with the star
   next to the prompt or ⌘D; a small star marks them in the strip. The search field above the
   strip, on the right, keeps the items whose prompt, negative prompt, lyrics, LoRA or model has
-  the words you type (Escape clears it), and the star beside it shows only your favorites. ← →
-  then step through what is left.
+  the words you type, or the one whose number you type, as *#3* (Escape clears it), and the star
+  beside it shows only your favorites. ← → then step through what is left, and what you generate
+  meanwhile shows there too. *Clear History* never takes your favorites.
 - **Going back to an earlier one:** click it (or use ← →) to see it again. Its prompt, model and
   settings return to the left column, with a new seed, so you can make variations; ⌘Z restores
   what you had there before.

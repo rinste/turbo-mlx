@@ -384,11 +384,6 @@ private struct ItemInfoBar: View {
     /// The prompt's scroll bar goes in the bar's margin instead of over the text.
     private static let scrollBarMargin: CGFloat = 12
 
-    /// A LoRA's name: one of Draw Things' as Draw Things names it.
-    private func loraName(_ choice: LoRAChoice) -> String {
-        LocalApp.drawThings.owns(item.modelID) ? LocalAppCatalog.shared.drawThingsLoRA(file: choice.file).name : choice.name
-    }
-
     /// The star on the right, level with the prompt's first line, past the prompt's scroll bar.
     var body: some View {
         HStack(alignment: .top, spacing: Self.scrollBarMargin + 4) {
@@ -421,7 +416,7 @@ private struct ItemInfoBar: View {
                                 .foregroundStyle(.secondary)
                         }
                         if let loras = item.request.loras, !loras.isEmpty {
-                            Text((loras.count > 1 ? "LoRAs: " : "LoRA: ") + loras.map { "\(loraName($0)) \($0.scaleLabel)" }.joined(separator: ", "))
+                            Text((loras.count > 1 ? "LoRAs: " : "LoRA: ") + zip(app.loraNames(of: item), loras).map { "\($0) \($1.scaleLabel)" }.joined(separator: ", "))
                                 .foregroundStyle(.secondary)
                         }
                     }
