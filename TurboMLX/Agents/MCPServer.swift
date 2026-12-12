@@ -129,8 +129,10 @@ final class MCPServer {
 
     // MARK: Jobs
 
-    /// Keeps an agent's job until it is long gone.
+    /// Keeps a job an agent knows of, one it queued or saw in the queue, until it is long gone: how it
+    /// ended can still be told.
     func remember(_ job: GenerationJob) {
+        guard jobs[job.id] == nil else { return }
         jobs[job.id] = job
         jobOrder.append(job.id)
         while jobOrder.count > 200 { jobs[jobOrder.removeFirst()] = nil }

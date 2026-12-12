@@ -856,6 +856,14 @@ final class AppModel {
         }
     }
 
+    /// Puts jobs that are waiting together at `place` among those waiting (0: the next to start), in
+    /// the order given. The running one stays first.
+    func moveInQueue(_ jobs: [GenerationJob], to place: Int) {
+        var others = queue.filter { job in !jobs.contains { $0 === job } }
+        others.insert(contentsOf: jobs, at: min(max(place, 0), others.count))
+        queue = others
+    }
+
     func cancelAll() {
         queue.removeAll()
         if let activeJob { cancel(activeJob) }

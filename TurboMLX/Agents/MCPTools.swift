@@ -10,14 +10,15 @@ nonisolated struct MCPToolError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-/// The tools agents get through `MCPServer`: the models, generating, following a job, the history.
-/// A job an agent queues runs in the app's queue, after those queued in the window, and lands in
-/// the history like them; the controls are left as they are.
+/// The tools agents get through `MCPServer`: the models, generating, following a job, the queue, the
+/// history. A job an agent queues runs in the app's queue, after those already there, and lands in
+/// the history like those queued in the window; the controls are left as they are.
 enum MCPTools {
     static let instructions = """
     Turbo MLX makes images, video clips with sound, songs, sound effects and 3D objects on this Mac's GPU, with models the user downloaded in the app. Nothing leaves the Mac.
     - Call list_models first. Only a model with "downloaded": true can generate; the user downloads models in Turbo MLX (several GB each), so ask them rather than settle for a model that is not there. "fits_this_mac" says whether its memory needs fit.
-    - generate queues the work and returns its jobs at once. get_job with wait_seconds (50 at a time is safe) says when a job is done, gives the path of its file and shows the image. An image takes seconds to a minute, a clip several minutes; jobs run one at a time, after those the user queued in the window.
+    - generate queues the work and returns its jobs at once. get_job with wait_seconds (50 at a time is safe) says when a job is done, gives the path of its file and shows the image. An image takes seconds to a minute, a clip several minutes; jobs run one at a time, after those already in the queue.
+    - list_queue says how many generations are running and waiting, whose they are and about how long they will take; move_jobs changes the order of those waiting, cancel_job takes out one, clear_queue many. The queue is the user's too: leave their jobs, and other agents', as they are unless the user asks. Jobs of the same model in a row save loading it again.
     - The user names a result by the number under it in Turbo MLX's history ("image 3", "#3"): give that number wherever a job_id goes.
     - To edit a picture, animate it, upscale it or make a 3D object of it, give reference_image: the number or job_id of an earlier result, or the path of a picture on this Mac. A model that lists more_reference_images reads several at once, a person and a place for instance: the prompt names them by their order, "the first picture", "the second picture".
     - To make a result again, changed or with another model, get_job on it gives what it was made with, under the names generate takes. Another model has its own steps, guidance and LoRAs: carry over the prompt and the size, and those only if the user asks.
@@ -128,11 +129,54 @@ enum MCPTools {
         [
             "name": "cancel_job",
             "title": "Cancel job",
-            "description": "Stops a job that is queued or running.",
+            "description": "Stops the job that is running, or takes one out of the queue.",
             "inputSchema": [
                 "type": "object", "properties": ["job_id": jobID], "required": ["job_id"], "additionalProperties": false,
             ] as [String: Any],
             "annotations": ["readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false],
+        ],
+        [
+            "name": "list_queue",
+            "title": "List queue",
+            "description": "What Turbo MLX is generating and what waits after it, the user's own jobs included: how many wait (queued_count), then each one's job_id, position (1 is the next to start), model, prompt, who asked for it (requested_by; yours for those you did) and about how many seconds it takes, the loading of its model aside.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "limit": ["type": "integer", "description": "How many of the waiting jobs to list, from the next to start, 1 to 200; 50 if left out. queued_count counts them all."],
+                ] as [String: Any],
+                "additionalProperties": false,
+            ] as [String: Any],
+            "annotations": ["readOnlyHint": true, "openWorldHint": false],
+        ],
+        [
+            "name": "move_jobs",
+            "title": "Move jobs",
+            "description": "Changes the order of the jobs waiting in the queue: puts those given one after the other, in the order given, from a position on. The running job is not interrupted. Returns the queue as it is then.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "job_ids": ["type": "array", "minItems": 1, "items": ["type": "string"], "description": "The job_ids of the waiting jobs to move, in the order they should run."],
+                    "position": ["type": "integer", "description": "Where the first of them goes among the waiting jobs: 1, the next to start, if left out; a number past the end puts them last."],
+                ] as [String: Any],
+                "required": ["job_ids"],
+                "additionalProperties": false,
+            ] as [String: Any],
+            "annotations": ["readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false],
+        ],
+        [
+            "name": "clear_queue",
+            "title": "Clear queue",
+            "description": "Takes the waiting jobs out of the queue, and stops the running one if asked. They cannot be put back. Returns how many were taken out, and the queue as it is then. For a single job, cancel_job.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "jobs": ["type": "string", "enum": ["mine", "all"], "description": "mine: only those you asked for; all: the user's and other agents' too, when the user wants the whole queue cleared."],
+                    "stop_running": ["type": "boolean", "description": "Also stop the job that is running, if it is among those. false if left out."],
+                ] as [String: Any],
+                "required": ["jobs"],
+                "additionalProperties": false,
+            ] as [String: Any],
+            "annotations": ["readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false],
         ],
         [
             "name": "list_history",
@@ -169,6 +213,7 @@ enum MCPTools {
                 result = try await generate(arguments, agent: agent, app: app, server: server)
             case "get_job":
                 let id = try jobID(arguments, app: app)
+                if let job = app.pendingJobs.first(where: { $0.id == id }) { server.remember(job) }
                 let wait = min(max(number(arguments, "wait_seconds") ?? 0, 0), 300)
                 let deadline = Date().addingTimeInterval(wait)
                 while Date() < deadline, app.pendingJobs.contains(where: { $0.id == id }) {
@@ -182,8 +227,17 @@ enum MCPTools {
                     _ = try describe(job: id, app: app, server: server)
                     throw MCPToolError("The job has already ended.")
                 }
+                server.remember(job)
                 app.cancel(job)
                 result = try describe(job: id, app: app, server: server)
+            case "list_queue":
+                result = queue(limit: integer(arguments, "limit"), agent: agent, app: app, server: server)
+            case "move_jobs":
+                let jobs = try waitingJobs(arguments, app: app, server: server)
+                app.moveInQueue(jobs, to: (integer(arguments, "position") ?? 1) - 1)
+                result = queue(agent: agent, app: app, server: server)
+            case "clear_queue":
+                result = try clearQueue(arguments, agent: agent, app: app, server: server)
             case "list_history":
                 result = history(arguments, app: app)
             default:
@@ -568,20 +622,7 @@ enum MCPTools {
         }
         var entry: [String: Any] = ["job_id": id.uuidString]
         if let job = app.pendingJobs.first(where: { $0.id == id }) {
-            entry["model"] = job.model.id
-            entry["seed"] = job.request.seed
-            if job === app.activeJob {
-                entry["status"] = "running"
-                entry["phase"] = job.statusLabel
-                if job.phase == .denoising || job.phase == .composing {
-                    entry["step"] = job.step
-                    entry["total_steps"] = job.totalSteps
-                }
-                if let fraction = job.fraction { entry["progress"] = (fraction * 100).rounded() / 100 }
-            } else {
-                entry["status"] = "queued"
-                entry["jobs_ahead"] = app.pendingJobs.firstIndex(where: { $0.id == id }) ?? 0
-            }
+            entry = describe(pending: job, app: app)
         } else if let job = server.rememberedJob(id) {
             entry["model"] = job.model.id
             if let failure = job.failure {
@@ -594,6 +635,113 @@ enum MCPTools {
             throw MCPToolError("There is no job \(id.uuidString).")
         }
         return entry
+    }
+
+    /// A job running or waiting.
+    private static func describe(pending job: GenerationJob, app: AppModel) -> [String: Any] {
+        var entry: [String: Any] = [
+            "job_id": job.id.uuidString,
+            "model": job.model.id,
+            "seed": job.request.seed,
+            "requested_by": job.agent ?? "the user",
+        ]
+        if !job.request.prompt.isEmpty { entry["prompt"] = job.request.prompt }
+        if job === app.activeJob {
+            entry["status"] = "running"
+            entry["phase"] = job.statusLabel
+            if job.phase == .denoising || job.phase == .composing {
+                entry["step"] = job.step
+                entry["total_steps"] = job.totalSteps
+            }
+            if let fraction = job.fraction { entry["progress"] = (fraction * 100).rounded() / 100 }
+        } else {
+            entry["status"] = "queued"
+            entry["jobs_ahead"] = app.pendingJobs.firstIndex { $0 === job } ?? 0
+            if let index = app.queue.firstIndex(where: { $0 === job }) { entry["position"] = index + 1 }
+        }
+        if let seconds = secondsLeft(of: job) { entry["seconds_left"] = Int(seconds.rounded()) }
+        return entry
+    }
+
+    /// About how long a job still takes, its model's loading aside: the app's countdown while it
+    /// runs, its whole plan before that. Nil where there is neither (Draw Things' jobs).
+    private static func secondsLeft(of job: GenerationJob) -> Double? {
+        if let seconds = job.secondsRemaining() { return seconds }
+        switch job.phase {
+        case .queued, .starting, .loadingModel, .encodingPrompt, .composing:
+            return job.plan.map { $0.compose + $0.steps.reduce(0, +) + $0.decode }
+        case .encodingVideo, .saving: return 0
+        case .denoising, .decoding: return nil
+        }
+    }
+
+    // MARK: Queue
+
+    /// The running job and those waiting, as many as `limit`, with their prompts cut short: get_job has
+    /// them whole.
+    private static func queue(limit: Int? = nil, agent: String, app: AppModel, server: MCPServer) -> [String: Any] {
+        func entry(_ job: GenerationJob) -> [String: Any] {
+            // So that get_job still knows it once it is out of the queue, whoever asked for it.
+            server.remember(job)
+            var entry = describe(pending: job, app: app)
+            entry["yours"] = job.agent == agent
+            entry["jobs_ahead"] = nil
+            if let prompt = entry["prompt"] as? String, prompt.count > 160 { entry["prompt"] = prompt.prefix(160) + "…" }
+            return entry
+        }
+        var result: [String: Any] = [
+            "queued_count": app.queue.count,
+            "queued": app.queue.prefix(min(max(limit ?? 50, 1), 200)).map(entry),
+        ]
+        if let running = app.activeJob { result["running"] = entry(running) }
+        let seconds = app.pendingJobs.map(secondsLeft)
+        if !seconds.isEmpty, !seconds.contains(nil) { result["seconds_left"] = Int(seconds.compactMap(\.self).reduce(0, +).rounded()) }
+        if app.waitsForTool { result["waiting_for"] = "the turbo command-line tool, which is generating: the queue starts when it is done" }
+        return result
+    }
+
+    /// The jobs move_jobs names, which must all be waiting.
+    private static func waitingJobs(_ arguments: [String: Any], app: AppModel, server: MCPServer) throws -> [GenerationJob] {
+        guard let given = arguments["job_ids"] as? [Any], !given.isEmpty else {
+            throw MCPToolError("Give job_ids, the job_ids of the waiting jobs to move: list_queue has them.")
+        }
+        var jobs: [GenerationJob] = []
+        for value in given {
+            let id = try jobID(["job_id": value], app: app)
+            guard let job = app.queue.first(where: { $0.id == id }) else {
+                guard app.activeJob?.id != id else {
+                    throw MCPToolError("The job \(id.uuidString) is running already: only the jobs waiting can be moved.")
+                }
+                _ = try describe(job: id, app: app, server: server)
+                throw MCPToolError("The job \(id.uuidString) has already ended: only the jobs waiting can be moved.")
+            }
+            guard !jobs.contains(where: { $0 === job }) else { throw MCPToolError("The job \(id.uuidString) is given twice.") }
+            jobs.append(job)
+        }
+        return jobs
+    }
+
+    private static func clearQueue(_ arguments: [String: Any], agent: String, app: AppModel, server: MCPServer) throws -> [String: Any] {
+        guard let whose = try choice("jobs", ["mine", "all"], arguments) else {
+            throw MCPToolError("Say which jobs: mine, those you asked for, or all, the user's and other agents' too.")
+        }
+        func isMeant(_ job: GenerationJob) -> Bool { whose == "all" || job.agent == agent }
+        let waiting = app.queue.filter(isMeant)
+        for job in waiting {
+            server.remember(job)
+            app.cancel(job)
+        }
+        var stopping = false
+        if arguments["stop_running"] as? Bool == true, let running = app.activeJob, isMeant(running) {
+            server.remember(running)
+            // Asked again of a job already stopping, `cancel` would restart the engine.
+            if !running.isCancelling { app.cancel(running) }
+            stopping = true
+        }
+        var result = queue(agent: agent, app: app, server: server)
+        result["removed_count"] = waiting.count
+        result["stopped_running"] = stopping
+        return result
     }
 
     private static func describe(_ item: HistoryItem, app: AppModel) -> [String: Any] {

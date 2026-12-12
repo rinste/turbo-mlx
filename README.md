@@ -173,7 +173,7 @@ models want more, see the table) and room on the disk for the models you pick.
 Settings → Agents lets an AI assistant on this Mac use the app through MCP, the Model Context
 Protocol: one switch each for Claude Desktop, Claude Code, Codex, Cursor, Windsurf and Gemini CLI
 adds the app to that assistant's own settings (restart the assistant afterwards), and *Other
-agents* shows the command to give any other MCP client. The assistant then has five tools:
+agents* shows the command to give any other MCP client. The assistant then has eight tools:
 
 - `list_models`: the models, which are downloaded, what each makes and needs, whether it fits
   this Mac.
@@ -185,11 +185,15 @@ agents* shows the command to give any other MCP client. The assistant then has f
   earlier result; `save_to` copies the result to a file or folder of the assistant's choosing.
 - `get_job`, `cancel_job`, `list_history`: follow a generation (with a small preview of the
   picture), stop it, look back at earlier ones and read all they were made with.
+- `list_queue`, `move_jobs`, `clear_queue`: how many generations are running and waiting, yours
+  included, who asked for each and about how long they will take; change their order; take out
+  the assistant's own or, when you ask, all of them.
 
 Name a result by the number under it in the history: *"take the prompt of image 3 and make it
-with FLUX.2 Klein"*, *"animate 12"*.
+with FLUX.2 Klein"*, *"animate 12"*. Or ask about the queue: *"how many are left?"*, *"do the clip
+first"*, *"clear the queue"*.
 
-What an assistant asks for queues after your own generations, and while it runs the left column
+What an assistant asks for queues after what is already waiting, and while it runs the left column
 says who asked and for what; your prompt and settings stay as you left them. The result lands in
 the history like anything else: click it for its prompt, model and settings. An assistant never
 downloads a model: a missing one is yours to download. When the app is closed, the first request
