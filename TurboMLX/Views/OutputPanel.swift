@@ -112,8 +112,12 @@ struct OutputPanel: View {
                 Label {
                     Text(isFavorite ? "Remove from Favorites" : "Add to Favorites")
                 } icon: {
-                    Image(systemName: isFavorite ? "star.fill" : "star")
-                        .foregroundStyle(isFavorite ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.primary))
+                    // Only the yellow is ours: the outline keeps the toolbar's color, dimmed with nothing to star.
+                    if isFavorite {
+                        Image(systemName: "star.fill").foregroundStyle(.yellow)
+                    } else {
+                        Image(systemName: "star")
+                    }
                 }
             }
             .help(isFavorite ? "Remove the \(item?.noun ?? MediaKind.image.noun) from your favorites (⌘D)"
