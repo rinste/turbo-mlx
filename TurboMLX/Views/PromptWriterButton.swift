@@ -41,6 +41,8 @@ struct PromptWriterButton: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
+                // A picture's description is going into the prompt.
+                .disabled(app.describing != nil)
                 .help(help)
             }
         }

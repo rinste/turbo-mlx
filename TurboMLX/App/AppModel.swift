@@ -46,6 +46,8 @@ final class AppModel {
         case appNotRunning(LocalApp)
         /// LM Studio is writing the prompt (`PromptWriter`).
         case writingPrompt
+        /// A picture's description is being written into the prompt (Describe Image).
+        case describingPicture
 
         var hint: String {
             switch self {
@@ -65,6 +67,7 @@ final class AppModel {
                 "Needs about \(needed) GB of memory, more than this Mac’s \(MemoryEstimate.installed) GB can give: \(remedy)."
             case .appNotRunning(let app): app.unreachable(at: LocalAppCatalog.shared.address(of: app))
             case .writingPrompt: "Waiting for LM Studio to finish the prompt."
+            case .describingPicture: "Waiting for the picture’s description to finish."
             }
         }
     }
@@ -554,6 +557,7 @@ final class AppModel {
     var blocker: Blocker? {
         guard let model = selectedModel else { return .noModel }
         if promptWriter.isWriting { return .writingPrompt }
+        if describing?.block != nil { return .describingPicture }
         return blocker(for: model, with: settings)
     }
 
@@ -1371,6 +1375,15 @@ final class AppModel {
     /// generation under way goes on: the engine describes the picture after it, and a generation started meanwhile
     /// waits the second or two a description takes.
     func describe(_ url: URL, undoManager: UndoManager? = nil) {
+        // LM Studio has the prompt until it is done.
+        guard !promptWriter.isWriting else { return }
+        guard MemoryEstimate.describerPeak <= MemoryEstimate.available() else {
+            alert = AppAlert(
+                title: "Not enough memory to describe pictures",
+                message: "\(ModelCatalog.describer.name) needs about \(Int(MemoryEstimate.describerPeak)) GB of memory, more than this Mac’s \(MemoryEstimate.installed) GB can give."
+            )
+            return
+        }
         describeUndoManager = undoManager
         guard describerLocation != nil else {
             if downloads.progress(of: ModelCatalog.describer) != nil {

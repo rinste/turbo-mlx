@@ -45,6 +45,9 @@ nonisolated enum MemoryEstimate {
         return peaks(model.id, lowMemory: lowMemory)?.gigabytes(size.megapixels, references: references)
     }
 
+    /// Describe Image's peak (Qwen2.5-VL 7B in 4 bits): 6.5 to 7.1 GB measured.
+    static let describerPeak = 7.1
+
     /// What a generation may take on a Mac with `memory` GB: all of it but what macOS and the app keep.
     static func available(memory: Double = installedGigabytes) -> Double { memory - 2.5 }
 

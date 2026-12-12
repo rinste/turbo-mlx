@@ -1814,6 +1814,7 @@ private struct ReferenceSlot: View {
                             Label("Describe", systemImage: "text.below.photo")
                                 .labelStyle(.iconOnly)
                         }
+                        .disabled(app.promptWriter.isWriting)
                         .help("Describe: write a prompt that describes this picture, in place of the prompt (⌘Z brings it back)")
                     }
                     // Paste in an empty slot, Remove in a full one, which ⌘V still replaces: the
@@ -2842,7 +2843,7 @@ private struct GenerateBar: View {
             wideButton("Downloading\(percent)", systemImage: "arrow.down.circle") {}
                 .disabled(true)
         case .noModel, .missingReference, .emptyPrompt, .emptyLyrics, .upscaleTooLarge, .notEnoughMemory, .loraMissing, .loraMismatch,
-             .drawThingsLoRA, .appNotRunning, .writingPrompt:
+             .drawThingsLoRA, .appNotRunning, .writingPrompt, .describingPicture:
             wideButton(generateTitle, systemImage: generateSymbol, note: note) {}
                 .disabled(true)
         case nil:

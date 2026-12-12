@@ -559,9 +559,11 @@ struct HistoryItemMenu: View {
         if item.kind == .image, app.upscaler != nil {
             Button("Upscale…") { app.upscale(item, undoManager: undoManager) }
         }
-        // Describe Image: a prompt that describes the picture takes the prompt's place, for the models that take one.
-        if item.kind == .image || item.kind == .video, app.selectedModel?.family.takesPrompt == true {
+        // Describe Image: a prompt that describes the picture takes the prompt's place, for the models that make
+        // pictures from one (a song's or a sound's prompt describes what is heard).
+        if item.kind == .image || item.kind == .video, let family = app.selectedModel?.family, family.takesPrompt, family.media != .audio {
             Button(item.kind == .image ? "Describe Image" : "Describe First Frame") { app.describe(item, undoManager: undoManager) }
+                .disabled(app.promptWriter.isWriting)
         }
         if !item.prompt.isEmpty {
             Button("Copy Prompt") {
