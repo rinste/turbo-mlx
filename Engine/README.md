@@ -26,6 +26,10 @@ Sources/TurboEngineCore/      protocol, mflux checkpoint loading, PNG output, th
                               recurrence in a Metal kernel, and gated attention), the single-stream
                               DiT with one shared modulation, the snapped schedule; FLUX.2's VAE with
                               BFL's small decoder
+  Families/Ideogram/          Ideogram 4.6: Klein's Qwen3 encoder (Qwen3-VL-8B's language tower, thirteen
+                              of its states), the single-stream transformer, the logit-normal
+                              schedule, the pictures an image is edited from and the snapback that
+                              puts back the pixels an edit left alone; FLUX.2's VAE
   Families/ZImage/            Z-Image Turbo: the Qwen3 encoder read in float32, the S3-DiT,
                               the 16-channel decoder
   Families/QwenImage/         Qwen-Image 2512: Qwen2.5-VL text encoder, the dual-stream
@@ -63,7 +67,7 @@ Sources/TurboEngineCore/      protocol, mflux checkpoint loading, PNG output, th
   Resources/                  SeedVR2's fixed text embedding, as mflux ships it
 VideoOutput.swift             MP4 (H.264 + AAC) with AVAssetWriter, frames as they are decoded
 Fixtures/make_*_fixture.py    build the checkpoint + references `verify` compares against
-                              (make_lora_fixture.py adds LoRA files to five of them)
+                              (make_lora_fixture.py adds LoRA files to six of them)
 Fixtures/export_lora_mappings.py  writes LoRA/LoRAMappingTables.swift from mflux's LoRA mappings
 Fixtures/tokenizers.json      transformers' ids for a corpus of prompts, every family's pipeline
                               (made by make_tokenizer_corpus.py), for `verify-tokenizers`
@@ -71,17 +75,19 @@ Fixtures/requirements.txt     the mflux revision they (and the reference worker)
 Fixtures/requirements-ltx.txt the ltx-2-mlx revision the LTX-2 port follows
 Fixtures/requirements-sensenova.txt  SenseTime's code and the Python the SenseNova checks run with
 Fixtures/requirements-moss.txt  OpenMOSS's pipeline file and the Python the MOSS-Image checks run with
+Fixtures/requirements-ideogram.txt  Ideogram's code and the Python the Ideogram fixture is made with
 Reference/turbo_worker.py     mflux behind the same protocol, to compare real images
 Reference/sensenova_reference.py  SenseTime's code on an MLX pack's weights, for SenseNova's
 Reference/idol_reference.py   idol-sdk's code on the MLX pack's weights, for Idol's checks
 Reference/music3_reference.py  mlx-audio on the MLX pack, stage by stage, and the official prompt
                               functions on a corpus, for MiniMax-Music3's checks
 Reference/moss_image_reference.py  OpenMOSS's pipeline on a checkpoint, for MOSS-Image's
+Reference/ideogram_reference.py  mflux's fork with Ideogram on the pack's weights, for Ideogram's
 Reference/qwen25vl_reference.py  mlx-vlm on the describer's pack, picture by picture, for Describe Image's checks
 Fixtures/make_moss_soundeffect_fixture.py  MOSS-SoundEffect's prompt corpus, Qwen3's float32 states and the
                               schedule from PyPI code, with the goldens of OpenMOSS's code (see below)
 Licenses/                     the licenses of the projects the ports follow (mflux, ltx-2-mlx,
-                              SenseNova-U1, OpenMOSS's MOSS-Image pipeline, mlx-lm with
+                              SenseNova-U1, OpenMOSS's MOSS-Image pipeline, Ideogram's code, mlx-lm with
                               mlx-swift-lm for the mixture-of-experts layers and the gated delta
                               rule's kernel, Pillow for its resizes, tokenizers for the tokenizer,
                               mlx-audio, minimax-music3-mlx and diffusers for MiniMax-Music3,
@@ -109,6 +115,7 @@ names its tensors instead, and only the VAE's convolutions are transposed on loa
 | FLUX.2 Klein | Qwen3 (hidden states of layers 9, 18, 27), padded to 512 | FLUX.2 double/single stream; an edit adds the reference picture's tokens after the image's (t = 10), only the image's come out | FLUX.2, 32 channels; the encoder for references, in their own proportions up to ~1 MP | base checkpoints: negative space |
 | FLUX 3 Image Klein | Qwen3-VL-4B's language tower (bf16 or quantized on loading), hidden states of every fourth layer from 4 to 32, padded to a multiple of 80 tokens with the padding at rotary position 1 | 5 per-mode blocks (image, pictures, text: each attends only to itself), then 28 single-stream blocks over [image, pictures, text], each token modulated by its mode; the distilled checkpoint is a flow map, told each step's target time; an edit's pictures (one padded by reflection to a 4 MP canvas, or up to ten cut to 1 MP each) at layers −1, −2… | FLUX.2's, the decoder whole, from the latents in bf16 (mflux: float32) | Base: CFG against the empty prompt |
 | MOSS-Image (SFT) | Qwen3.5-9B's last hidden state over the whole chat-templated prompt (thinking on, the text trimmed, at most 4096 tokens), unpadded: three layers in four a gated delta net (causal depthwise convolution, l2-normalized keys, the decay-gated delta rule in float32), the fourth gated attention with a quarter of each head rotated | 42 single-stream blocks over [image, text], all modulated by one shared adaLN of the timestep, SiTU-gated feed-forward; the prompt first refined by two text blocks; a 4-axis rotation (the image's rows and columns centred, its frame at the prompt's length); bf16, or 8 bits on loading | FLUX.2's encoder with BFL's small decoder (96–384 channels), from the latents in bf16 (OpenMOSS: float32) | CFG 3 against the empty prompt, its pass skipping block 22 |
+| Ideogram 4.6 (dev) | Qwen3-VL-8B's language tower (8 bits), the outputs of thirteen of its 36 layers (0, 3, … 33, 35) interleaved feature by feature (4096 × 13), for the prompt's tokens only; with pictures, without the template's last turn | 34 single-stream blocks (4608 wide, heads of 256) over [text, pictures, image] with no mask and a 3-axis interleaved rotation, the image's positions from 65,536, all modulated by one adaLN of the timestep, the three kinds of token told apart by learned embeddings; a picture's tokens cover 32 × 32 pixels (the image's 16 × 16) and go in through a projection of their own; 8 bits, activations in bf16 | FLUX.2's, the decoder whole, from latents in bf16 under Ideogram's own shift and scale (Ideogram: bf16; mflux's fork: float32); an edit at its picture's size is made on the grid of 32, resized back and the pixels it left alone restored | none (distilled): Euler over a logit-normal schedule that shifts with the image's area, noisiest first |
 | Z-Image Turbo | Qwen3 4B in float32, second-to-last state, real tokens only, thinking on | S3-DiT, tokens padded to 32 with learned pad tokens, float32 stream | FLUX.1-style, 16 channels, tiles with Save memory | off |
 | Qwen-Image 2512 | Qwen2.5-VL 7B (bf16, unquantized), the template's 34 tokens dropped | 60 dual-stream blocks, float32 stream, modulation producers at 8 bits | Wan-derived causal 3D, 16 channels, tiles | true CFG, rescaled to the conditional norm; the unconditional pass is skipped at 1 |
 | Qwen-Image-Edit 2511 | Qwen2.5-VL 7B with its vision tower: the picture at ~384 × 384 (Pillow's bicubic twice, as mflux) in 14-pixel patches, windowed attention, 2 × 2 merged; its tokens replace the placeholders of a 64-token template, everything in float32, then float16 | Qwen-Image's; the picture's latents follow the image's (frame position 1) and are modulated at timestep 0 (`zero_cond_t`), only the image's come out | Qwen-Image's, plus the encoder for the picture at the image's size (its own proportions when they differ; Pillow's Lanczos) | as Qwen-Image, negative prompt empty |
@@ -148,7 +155,7 @@ most), the same math to rounding.
 
 `loras` (a list of files, each with a `scale`) puts LoRAs on the transformer of Z-Image, FLUX.2
 Klein, FLUX 3, Qwen-Image and its editor, the families mflux applies them to, of LTX-2.3 and LTX-2.5
-(both stages, both transformers), as ltx-2-mlx does, and of MOSS-Image (`LoRA/`). A file's keys are
+(both stages, both transformers), as ltx-2-mlx does, and of MOSS-Image and Ideogram 4.6 (`LoRA/`). A file's keys are
 looked up in mflux's own mappings, exported to `LoRAMappingTables.swift` by
 `Fixtures/export_lora_mappings.py`, once their prefixes (`diffusion_model.`, `transformer.`, …) and
 matrix names (`lora_A`, `lora_down`, `lora.down`, …) are stripped; Kohya's underscored keys are
@@ -156,8 +163,9 @@ read through the same rows, and BFL's fused `qkv` gives the query, key and value
 its up matrix each, as mflux does (and FLUX 3's final modulation, `(shift, scale)` in BFL's files, has
 its halves swapped). A key no row names is taken as it is when it names a linear
 layer of the model (Qwen-Image's `img_in` or `proj_out`, which mflux's mapping leaves out, as it
-does the modulation layers, here mapped too). MOSS-Image, which mflux does not have, has a small table of
-the engine's own: its LoRAs name the layers as the checkpoint does, some with `q`, `k` and `v` in one `qkv`.
+does the modulation layers, here mapped too). MOSS-Image and Ideogram, which mflux does not have, have small
+tables of the engine's own: their LoRAs name the layers as the checkpoints do, some with the query, key and
+value in one `qkv` (and, in Ideogram's own names, the attention's output as `o`).
 LTX-2's keys need no table: ltx-2-mlx's renames
 (`to_out.0` → `to_out`, `ff.net.0.proj` → `ff.proj_in`, `linear_1` → `linear1`, …), on whole
 segments and in Kohya's underscored spelling as well, give the names its modules (and the port's)
@@ -167,7 +175,7 @@ alphas out, which Lightricks' files do not have), as mflux's `LoRALinear` comput
 bakes the sum into re-quantized weights (ltx-2-mlx always bakes it): the engine never bakes, so the quantized
 weights stay as they are, another LoRA or strength only swaps the small matrices (in well under
 a second, without loading the model again), and none gives the model back bit for bit. Qwen-Image,
-MOSS-Image and LTX-2 put them back on a transformer that Save memory had released. A file
+MOSS-Image, Ideogram and LTX-2 put them back on a transformer that Save memory had released. A file
 whose layers are not the model's, or not of its size, fails the image with a message saying so;
 LoKr and DoRA adapters are refused.
 
@@ -365,8 +373,8 @@ $PY Engine/Fixtures/make_ming_fixture.py       build/fixtures/ming
 $PY Engine/Fixtures/make_seedvr2_fixture.py    build/fixtures/seedvr2
 #    random LoRA files for three of them, with the pass mflux computes with each applied
 $PY Engine/Fixtures/make_lora_fixture.py build/fixtures/zimage build/fixtures/klein build/fixtures/flux3 build/fixtures/qwen-image
-#    and for MOSS-Image, whose reference applies none, each file merged into the weights in NumPy
-$PY Engine/Fixtures/make_lora_fixture.py build/fixtures/moss-image
+#    and for MOSS-Image and Ideogram, whose references apply none, each file merged into the weights in NumPy
+$PY Engine/Fixtures/make_lora_fixture.py build/fixtures/moss-image build/fixtures/ideogram
 
 # 2. The same computations in Swift, no Python: one fixture (it names its family) or all of them
 build/bin/turbo-engine verify build/fixtures/klein
@@ -535,6 +543,48 @@ reference's in bf16, 30.4 dB in 8 bits; from the reference's own prompt states 4
 latents decoded here 52 dB from its float32 decode. Both bf16 encoders sit 1.2% (RMS) from the
 float32 one, which is what moves the prompt's states 1.6% apart.
 
+## Checking Ideogram 4.6 against Ideogram's code
+
+Ideogram's reference is its own PyTorch code, [ideogram-oss/ideogram4.6](https://github.com/ideogram-oss/ideogram4.6)
+(the revision in `Fixtures/requirements-ideogram.txt`), in a venv of its own. The fixture is a small
+checkpoint with random weights in the repository's layout (a Qwen3-VL of 36 layers, so that the thirteen
+read exist, with a vision tower nobody reads; three transformer blocks with the real heads of 256; FLUX.2's
+VAE at its real size), and what the code computes from it in float32: the schedule for six sizes and step
+counts (bit for bit), the interleaved states, one pass from the prompt and one with two pictures, the
+positions (identical), both loops, the pictures' encoding, the decodes, the finished edit, and the snapback
+alone on a photograph-like picture, against OpenCV. The port matches all of it within about 1e-5 (the loops'
+latents 1e-3), the pictures' encoding exactly, the edit byte for byte; the snapback by itself is at most one
+level of 255 off, in 6% of the values. The decodes are compared in float32 (0.02 levels): a random
+decoder turns bf16 rounding into five levels here and one in PyTorch.
+
+```bash
+build/ideogram-venv/bin/python Engine/Fixtures/make_ideogram_fixture.py <ideogram4.6 clone> build/fixtures/ideogram
+$PY Engine/Fixtures/make_lora_fixture.py build/fixtures/ideogram
+build/bin/turbo-engine verify build/fixtures/ideogram
+```
+
+The original weights (35 GB, gated) were not run. The 8-bit pack's were, against the fork of mflux it
+was converted with (felix-ab/mflux, commit 9bd12de): `Reference/ideogram_reference.py` records its run from
+the engine's noise and `verify` compares. On 12 December 2026, 12 steps: the tokens identical; an edit of a
+500 × 420 picture 48.9 dB from the fork's, the same 49% of pixels exactly the picture's in both; an image of
+512 × 512 from a prompt 20.7 dB, the two builds of MLX rounding bf16 apart: at the first step both are as
+far from float32 activations (1.5% RMS), and a loop in float32 ends 21.7 dB from the engine's image and 19.3
+from the fork's. The final latents decode 52 dB from a float32 decode in bf16 (61 in float32), with 2 GB
+less at 512 × 512.
+
+Two things keep its memory down without changing a pixel (compared at 1024 and 1536 px). The autoencoder is
+computed layer by layer (`Flux2VAE`'s `stepwise`), its 3 × 3 convolutions past half a megapixel in bands of
+rows cut where Winograd's 6 × 6 tiles are, with little in MLX's cache: MLX otherwise queues the whole graph
+and holds all its buffers, 27 GB for a decode at 2048 × 2048 against 15. And the transformer's attention, whose
+heads of 256 MLX's fused kernels do not take, goes a band of queries at a time once its scores pass 1 GB (from
+about 1200 px). With *Save memory* the text encoder goes after the prompt and the transformer before the
+decode, so no two are in memory together.
+
+An edit asked for at its picture's size, give or take the rounding to multiples of 16, comes out at the
+picture's exact size with the snapback, as Ideogram's code does when it is given no size; one asked for at the picture's
+proportions but smaller starts from the picture scaled down (Pillow's Lanczos). Any other size is made as
+asked, without it. Pictures are read at up to 4 MP alone and 1 MP each among several (Ideogram: 16), at most ten.
+
 ## Checking Idol against idol-sdk
 
 Idol's reference is Sperid Labs' own code, [idol-sdk](https://github.com/speridlabs/idol-sdk) (Apache 2.0), run on
@@ -674,7 +724,7 @@ writing 140 tokens a second; the first after the engine starts compiles its kern
 
 The engine tokenizes on its own (`Tokenizer/`), with no library: each family's prompt pipeline
 (Qwen3's chat template with thinking off and on, Qwen3.5's, which trims the prompt as Jinja's `trim`
-does and opens a think block, Qwen-Image's and Qwen-Image Edit's templates, Ming's,
+does and opens a think block, Ideogram's, with the last turn and without, Qwen-Image's and Qwen-Image Edit's templates, Ming's,
 Gemma's with `<bos>`, SenseNova's queries, against the tokenizer its code builds from the original's
 vocabulary and merges) is checked id for id against `transformers` on a corpus of 64 prompts, from
 empty and whitespace-only to Italian, Chinese, Arabic, Thai, emoji sequences, decomposed accents,

@@ -7,6 +7,34 @@ import MLXNN
 // throughout (MLX's convolution layout); the reference transposes around every convolution,
 // which changes nothing numerically.
 
+/// `x`, computed now when `stepwise` (`Flux2VAE.stepwise`).
+private func settled(_ x: MLXArray, _ stepwise: Bool) -> MLXArray {
+    if stepwise { eval(x) }
+    return x
+}
+
+/// `conv(x)` of a 3 × 3 convolution with a border of zeros, a band of rows at a time when `stepwise` and the
+/// picture is large: MLX computes them by Winograd's algorithm, whose buffers take several times the picture,
+/// and a band needs only its own. Bands are whole rows of its 6 × 6 tiles, with the row before and the row
+/// after them, so every tile is the one the whole picture would have.
+private func banded(_ conv: Conv2d, _ x: MLXArray, _ stepwise: Bool) -> MLXArray {
+    let (height, width) = (x.dim(1), x.dim(2))
+    let rows = max(6, bandPixels / width / 6 * 6)
+    guard stepwise, height > rows else { return conv(x) }
+    let bands = stride(from: 0, to: height, by: rows).map { start -> MLXArray in
+        let end = min(start + rows, height)
+        var band = x[0..., max(start - 1, 0) ..< min(end + 1, height), 0..., 0...]
+        band = padded(band, widths: [0, IntOrPair((start == 0 ? 1 : 0, end == height ? 1 : 0)), 0, 0])
+        var out = conv2d(band, conv.weight, stride: 1, padding: [0, 1])
+        if let bias = conv.bias { out = out + bias }
+        eval(out)
+        return out
+    }
+    return concatenated(bands, axis: 1)
+}
+
+private let bandPixels = 512 * 1024
+
 final class Flux2ResnetBlock2D: Module {
     @ModuleInfo(key: "norm1") var norm1: GroupNorm
     @ModuleInfo(key: "conv1") var conv1: Conv2d
@@ -14,7 +42,10 @@ final class Flux2ResnetBlock2D: Module {
     @ModuleInfo(key: "conv2") var conv2: Conv2d
     @ModuleInfo(key: "conv_shortcut") var convShortcut: Conv2d?
 
-    init(inChannels: Int, outChannels: Int, eps: Float, groups: Int) {
+    let precision: DType
+
+    init(inChannels: Int, outChannels: Int, eps: Float, groups: Int, precision: DType) {
+        self.precision = precision
         _norm1.wrappedValue = GroupNorm(groupCount: groups, dimensions: inChannels, eps: eps, pytorchCompatible: true)
         _conv1.wrappedValue = Conv2d(inputChannels: inChannels, outputChannels: outChannels, kernelSize: 3, stride: 1, padding: 1)
         _norm2.wrappedValue = GroupNorm(groupCount: groups, dimensions: outChannels, eps: eps, pytorchCompatible: true)
@@ -25,11 +56,11 @@ final class Flux2ResnetBlock2D: Module {
         super.init()
     }
 
-    func callAsFunction(_ x: MLXArray) -> MLXArray {
-        var h = norm1(x.asType(.float32)).asType(modelPrecision)
-        h = conv1(silu(h))
-        h = norm2(h.asType(.float32)).asType(modelPrecision)
-        h = conv2(silu(h))
+    func callAsFunction(_ x: MLXArray, stepwise: Bool = false) -> MLXArray {
+        var h = norm1(x.asType(.float32)).asType(precision)
+        h = settled(banded(conv1, silu(h), stepwise), stepwise)
+        h = norm2(h.asType(.float32)).asType(precision)
+        h = banded(conv2, silu(h), stepwise)
         let residual = convShortcut.map { $0(x) } ?? x
         return h + residual
     }
@@ -42,7 +73,10 @@ final class Flux2AttentionBlock: Module {
     @ModuleInfo(key: "to_v") var toV: Linear
     @ModuleInfo(key: "to_out") var toOut: Linear
 
-    init(channels: Int, groups: Int, eps: Float) {
+    let precision: DType
+
+    init(channels: Int, groups: Int, eps: Float, precision: DType) {
+        self.precision = precision
         _groupNorm.wrappedValue = GroupNorm(groupCount: groups, dimensions: channels, eps: eps, pytorchCompatible: true)
         _toQ.wrappedValue = Linear(channels, channels)
         _toK.wrappedValue = Linear(channels, channels)
@@ -53,7 +87,7 @@ final class Flux2AttentionBlock: Module {
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
         let (batch, height, width, channels) = (x.shape[0], x.shape[1], x.shape[2], x.shape[3])
-        let normed = groupNorm(x.asType(.float32)).asType(modelPrecision)
+        let normed = groupNorm(x.asType(.float32)).asType(precision)
         let q = toQ(normed).reshaped([batch, height * width, 1, channels]).transposed(0, 2, 1, 3)
         let k = toK(normed).reshaped([batch, height * width, 1, channels]).transposed(0, 2, 1, 3)
         let v = toV(normed).reshaped([batch, height * width, 1, channels]).transposed(0, 2, 1, 3)
@@ -73,10 +107,10 @@ final class Flux2Upsample2D: Module {
         super.init()
     }
 
-    func callAsFunction(_ x: MLXArray) -> MLXArray {
+    func callAsFunction(_ x: MLXArray, stepwise: Bool = false) -> MLXArray {
         // Nearest-neighbour doubling of height and width.
         let doubled = repeated(repeated(x, count: 2, axis: 1), count: 2, axis: 2)
-        return conv(doubled)
+        return banded(conv, doubled, stepwise)
     }
 }
 
@@ -84,19 +118,19 @@ final class Flux2UNetMidBlock2D: Module {
     @ModuleInfo(key: "resnets") var resnets: [Flux2ResnetBlock2D]
     @ModuleInfo(key: "attentions") var attentions: [Flux2AttentionBlock]
 
-    init(channels: Int, eps: Float, groups: Int) {
+    init(channels: Int, eps: Float, groups: Int, precision: DType) {
         _resnets.wrappedValue = [
-            Flux2ResnetBlock2D(inChannels: channels, outChannels: channels, eps: eps, groups: groups),
-            Flux2ResnetBlock2D(inChannels: channels, outChannels: channels, eps: eps, groups: groups),
+            Flux2ResnetBlock2D(inChannels: channels, outChannels: channels, eps: eps, groups: groups, precision: precision),
+            Flux2ResnetBlock2D(inChannels: channels, outChannels: channels, eps: eps, groups: groups, precision: precision),
         ]
-        _attentions.wrappedValue = [Flux2AttentionBlock(channels: channels, groups: groups, eps: eps)]
+        _attentions.wrappedValue = [Flux2AttentionBlock(channels: channels, groups: groups, eps: eps, precision: precision)]
         super.init()
     }
 
-    func callAsFunction(_ x: MLXArray) -> MLXArray {
-        var h = resnets[0](x)
-        h = attentions[0](h)
-        return resnets[1](h)
+    func callAsFunction(_ x: MLXArray, stepwise: Bool = false) -> MLXArray {
+        var h = settled(resnets[0](x, stepwise: stepwise), stepwise)
+        h = settled(attentions[0](h), stepwise)
+        return settled(resnets[1](h, stepwise: stepwise), stepwise)
     }
 }
 
@@ -104,18 +138,18 @@ final class Flux2UpDecoderBlock2D: Module {
     @ModuleInfo(key: "resnets") var resnets: [Flux2ResnetBlock2D]
     @ModuleInfo(key: "upsamplers") var upsamplers: [Flux2Upsample2D]
 
-    init(inChannels: Int, outChannels: Int, numLayers: Int, eps: Float, groups: Int, addUpsample: Bool) {
+    init(inChannels: Int, outChannels: Int, numLayers: Int, eps: Float, groups: Int, addUpsample: Bool, precision: DType) {
         _resnets.wrappedValue = (0 ..< numLayers).map { index in
-            Flux2ResnetBlock2D(inChannels: index == 0 ? inChannels : outChannels, outChannels: outChannels, eps: eps, groups: groups)
+            Flux2ResnetBlock2D(inChannels: index == 0 ? inChannels : outChannels, outChannels: outChannels, eps: eps, groups: groups, precision: precision)
         }
         _upsamplers.wrappedValue = addUpsample ? [Flux2Upsample2D(channels: outChannels)] : []
         super.init()
     }
 
-    func callAsFunction(_ x: MLXArray) -> MLXArray {
+    func callAsFunction(_ x: MLXArray, stepwise: Bool = false) -> MLXArray {
         var h = x
-        for resnet in resnets { h = resnet(h) }
-        for upsampler in upsamplers { h = upsampler(h) }
+        for resnet in resnets { h = settled(resnet(h, stepwise: stepwise), stepwise) }
+        for upsampler in upsamplers { h = settled(upsampler(h, stepwise: stepwise), stepwise) }
         return h
     }
 }
@@ -127,9 +161,12 @@ final class Flux2Decoder: Module {
     @ModuleInfo(key: "conv_norm_out") var convNormOut: GroupNorm
     @ModuleInfo(key: "conv_out") var convOut: Conv2d
 
-    init(inChannels: Int = 32, outChannels: Int = 3, blockOutChannels: [Int] = [128, 256, 512, 512], layersPerBlock: Int = 2, groups: Int = 32, eps: Float = 1e-6) {
+    let precision: DType
+
+    init(inChannels: Int = 32, outChannels: Int = 3, blockOutChannels: [Int] = [128, 256, 512, 512], layersPerBlock: Int = 2, groups: Int = 32, eps: Float = 1e-6, precision: DType) {
+        self.precision = precision
         _convIn.wrappedValue = Conv2d(inputChannels: inChannels, outputChannels: blockOutChannels[blockOutChannels.count - 1], kernelSize: 3, stride: 1, padding: 1)
-        _midBlock.wrappedValue = Flux2UNetMidBlock2D(channels: blockOutChannels[blockOutChannels.count - 1], eps: eps, groups: groups)
+        _midBlock.wrappedValue = Flux2UNetMidBlock2D(channels: blockOutChannels[blockOutChannels.count - 1], eps: eps, groups: groups, precision: precision)
         let reversedChannels = Array(blockOutChannels.reversed())
         _upBlocks.wrappedValue = reversedChannels.enumerated().map { index, outChannels in
             Flux2UpDecoderBlock2D(
@@ -138,7 +175,8 @@ final class Flux2Decoder: Module {
                 numLayers: layersPerBlock + 1,
                 eps: eps,
                 groups: groups,
-                addUpsample: index != reversedChannels.count - 1
+                addUpsample: index != reversedChannels.count - 1,
+                precision: precision
             )
         }
         _convNormOut.wrappedValue = GroupNorm(groupCount: groups, dimensions: blockOutChannels[0], eps: eps, pytorchCompatible: true)
@@ -146,13 +184,13 @@ final class Flux2Decoder: Module {
         super.init()
     }
 
-    func callAsFunction(_ x: MLXArray) -> MLXArray {
+    func callAsFunction(_ x: MLXArray, stepwise: Bool = false) -> MLXArray {
         var h = convIn(x)
-        h = midBlock(h)
-        for block in upBlocks { h = block(h) }
-        h = convNormOut(h.asType(.float32)).asType(modelPrecision)
-        h = silu(h).asType(modelPrecision)
-        return convOut(h)
+        h = midBlock(h, stepwise: stepwise)
+        for block in upBlocks { h = block(h, stepwise: stepwise) }
+        h = settled(convNormOut(h.asType(.float32)).asType(precision), stepwise)
+        h = silu(h).asType(precision)
+        return banded(convOut, h, stepwise)
     }
 }
 
@@ -174,18 +212,18 @@ final class Flux2DownEncoderBlock2D: Module {
     @ModuleInfo(key: "resnets") var resnets: [Flux2ResnetBlock2D]
     @ModuleInfo(key: "downsamplers") var downsamplers: [Flux2Downsample2D]
 
-    init(inChannels: Int, outChannels: Int, numLayers: Int, eps: Float, groups: Int, addDownsample: Bool) {
+    init(inChannels: Int, outChannels: Int, numLayers: Int, eps: Float, groups: Int, addDownsample: Bool, precision: DType) {
         _resnets.wrappedValue = (0 ..< numLayers).map { index in
-            Flux2ResnetBlock2D(inChannels: index == 0 ? inChannels : outChannels, outChannels: outChannels, eps: eps, groups: groups)
+            Flux2ResnetBlock2D(inChannels: index == 0 ? inChannels : outChannels, outChannels: outChannels, eps: eps, groups: groups, precision: precision)
         }
         _downsamplers.wrappedValue = addDownsample ? [Flux2Downsample2D(channels: outChannels)] : []
         super.init()
     }
 
-    func callAsFunction(_ x: MLXArray) -> MLXArray {
+    func callAsFunction(_ x: MLXArray, stepwise: Bool = false) -> MLXArray {
         var h = x
-        for resnet in resnets { h = resnet(h) }
-        for downsampler in downsamplers { h = downsampler(h) }
+        for resnet in resnets { h = settled(resnet(h, stepwise: stepwise), stepwise) }
+        for downsampler in downsamplers { h = settled(downsampler(h), stepwise) }
         return h
     }
 }
@@ -197,7 +235,10 @@ final class Flux2Encoder: Module {
     @ModuleInfo(key: "conv_norm_out") var convNormOut: GroupNorm
     @ModuleInfo(key: "conv_out") var convOut: Conv2d
 
-    init(inChannels: Int = 3, outChannels: Int = 32, blockOutChannels: [Int] = [128, 256, 512, 512], layersPerBlock: Int = 2, groups: Int = 32, eps: Float = 1e-6) {
+    let precision: DType
+
+    init(inChannels: Int = 3, outChannels: Int = 32, blockOutChannels: [Int] = [128, 256, 512, 512], layersPerBlock: Int = 2, groups: Int = 32, eps: Float = 1e-6, precision: DType = modelPrecision) {
+        self.precision = precision
         _convIn.wrappedValue = Conv2d(inputChannels: inChannels, outputChannels: blockOutChannels[0], kernelSize: 3, stride: 1, padding: 1)
         _downBlocks.wrappedValue = blockOutChannels.enumerated().map { index, outChannels in
             Flux2DownEncoderBlock2D(
@@ -206,23 +247,24 @@ final class Flux2Encoder: Module {
                 numLayers: layersPerBlock,
                 eps: eps,
                 groups: groups,
-                addDownsample: index != blockOutChannels.count - 1
+                addDownsample: index != blockOutChannels.count - 1,
+                precision: precision
             )
         }
         let top = blockOutChannels[blockOutChannels.count - 1]
-        _midBlock.wrappedValue = Flux2UNetMidBlock2D(channels: top, eps: eps, groups: groups)
+        _midBlock.wrappedValue = Flux2UNetMidBlock2D(channels: top, eps: eps, groups: groups, precision: precision)
         _convNormOut.wrappedValue = GroupNorm(groupCount: groups, dimensions: top, eps: eps, pytorchCompatible: true)
         // The mean and the log-variance of the latent distribution.
         _convOut.wrappedValue = Conv2d(inputChannels: top, outputChannels: 2 * outChannels, kernelSize: 3, stride: 1, padding: 1)
         super.init()
     }
 
-    func callAsFunction(_ x: MLXArray) -> MLXArray {
-        var h = convIn(x)
-        for block in downBlocks { h = block(h) }
-        h = midBlock(h)
-        h = convNormOut(h.asType(.float32)).asType(modelPrecision)
-        h = silu(h).asType(modelPrecision)
+    func callAsFunction(_ x: MLXArray, stepwise: Bool = false) -> MLXArray {
+        var h = settled(banded(convIn, x, stepwise), stepwise)
+        for block in downBlocks { h = block(h, stepwise: stepwise) }
+        h = midBlock(h, stepwise: stepwise)
+        h = convNormOut(h.asType(.float32)).asType(precision)
+        h = silu(h).asType(precision)
         return convOut(h)
     }
 }
@@ -249,12 +291,19 @@ public final class Flux2VAE: Module {
 
     static let latentChannels = 32
 
+    /// Compute each layer before the next is queued. MLX queues a whole graph ahead of the GPU and holds what
+    /// the queued layers need, which at 4 MP takes several times the memory of the layers one by one; the
+    /// result is the same.
+    private let stepwise: Bool
+
     /// `decoderChannels`: the decoder's widths, FLUX.2's own by default; MOSS-Image ships BFL's
     /// small decoder ([96, 192, 384, 384]) behind the same encoder.
-    public init(decoderChannels: [Int] = [128, 256, 512, 512]) {
-        _encoder.wrappedValue = Flux2Encoder()
+    /// `precision`: what the activations are rounded to after each norm; the weights are to be in it too.
+    public init(decoderChannels: [Int] = [128, 256, 512, 512], precision: DType = .bfloat16, stepwise: Bool = false) {
+        self.stepwise = stepwise
+        _encoder.wrappedValue = Flux2Encoder(precision: precision)
         _quantConv.wrappedValue = Conv2d(inputChannels: 2 * Self.latentChannels, outputChannels: 2 * Self.latentChannels, kernelSize: 1, stride: 1, padding: 0)
-        _decoder.wrappedValue = Flux2Decoder(blockOutChannels: decoderChannels)
+        _decoder.wrappedValue = Flux2Decoder(blockOutChannels: decoderChannels, precision: precision)
         _postQuantConv.wrappedValue = Conv2d(inputChannels: Self.latentChannels, outputChannels: Self.latentChannels, kernelSize: 1, stride: 1, padding: 0)
         _bn.wrappedValue = Flux2BatchNormStats(features: 4 * Self.latentChannels)
         super.init()
@@ -262,7 +311,7 @@ public final class Flux2VAE: Module {
 
     /// An image [B, H, W, 3] in [-1, 1] → the mean of its latent distribution [B, H/8, W/8, 32].
     public func encode(_ image: MLXArray) -> MLXArray {
-        let moments = quantConv(encoder(image))
+        let moments = quantConv(encoder(image, stepwise: stepwise))
         return moments[.ellipsis, 0 ..< Self.latentChannels]
     }
 
@@ -311,6 +360,6 @@ public final class Flux2VAE: Module {
 
     /// [B, H/8, W/8, 32] channels-last latents → image.
     public func decode(_ latents: MLXArray) -> MLXArray {
-        decoder(postQuantConv(latents))
+        decoder(postQuantConv(latents), stepwise: stepwise)
     }
 }

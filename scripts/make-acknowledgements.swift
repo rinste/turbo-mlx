@@ -53,6 +53,7 @@ let ported: [(name: String, url: String, use: String)] = [
     ("ltx-2-mlx", "https://github.com/dgrauet/ltx-2-mlx", "LTX-2.3, video and sound"),
     ("SenseNova-U1", "https://github.com/OpenSenseNova/SenseNova-U1", "SenseNova-U1.5, from SenseTime's own code"),
     ("MOSS-Image", "https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT", "MOSS-Image, from OpenMOSS's own pipeline"),
+    ("Ideogram", "https://github.com/ideogram-oss/ideogram4.6", "Ideogram 4.6, from Ideogram's own code; its weights come under their own license"),
     ("Idol", "https://github.com/speridlabs/idol-sdk", "Idol, from Sperid Labs' own code (idol-sdk)"),
     ("BiRefNet", "https://github.com/ZhengPeng7/BiRefNet", "the cutout of the picture Idol makes an object of"),
     ("DINOv3", "https://github.com/facebookresearch/dinov3", "DINOv3 ViT-H+/16, which reads Idol's picture; its weights come under this license"),

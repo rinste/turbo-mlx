@@ -681,8 +681,7 @@ final class AppModel {
             : model.family.media == .audio ? Int(settings.soundSeconds * 50) : nil
         // An image that starts from its picture reads it once, before the passes.
         let given = settings.startsFromImage(for: model.family) ? [] : settings.referenceImages(for: model.family)
-        let references = ReferenceTokens.megapixels(of: given.map(ReferencePicture.sizeOrEmpty), family: model.family,
-                                                    imagePixels: Double(size.width * size.height))
+        let references = ReferenceTokens.megapixels(of: given.map(ReferencePicture.sizeOrEmpty), family: model.family, size: size)
         func estimate(lowMemory: Bool, references: Double) -> Double? {
             MemoryEstimate.peak(model: model, size: size, frames: frames, references: references, lowMemory: lowMemory)
         }

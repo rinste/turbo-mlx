@@ -30,6 +30,8 @@ nonisolated enum LoRABase: Hashable, Sendable {
     case flux3
     case qwenImage
     case moss
+    /// Ideogram 4.6, whose layers are named as Z-Image's; its transformer is wider, 4608 against 3840.
+    case ideogram
     /// LTX-2.3 and LTX-2.5 (4096 wide); another width is LTX-Video 0.9 or another video model
     /// keyed the same way.
     case ltx(width: Int?)
@@ -44,6 +46,7 @@ nonisolated enum LoRABase: Hashable, Sendable {
         case .flux3: "FLUX 3 Image Klein"
         case .qwenImage: "Qwen-Image"
         case .moss: "MOSS-Image"
+        case .ideogram: "Ideogram 4.6"
         case .ltx(let width): width == nil || width == 4096 ? "LTX-2" : "an older LTX-Video"
         case .flux1: "FLUX.1"
         case .stableDiffusion: "Stable Diffusion"
@@ -60,6 +63,7 @@ nonisolated enum LoRABase: Hashable, Sendable {
         // Qwen-Image's editor has its transformer: a LoRA of one is a LoRA of the other.
         case .qwenImage: model.family == .qwenImage || model.family == .qwenImageEdit
         case .moss: model.family == .mossImage
+        case .ideogram: model.family == .ideogram46
         // LTX-2.3's and LTX-2.5's transformers have the same layers: which one a LoRA was made
         // for shows in its results, not its shapes.
         case .ltx(let width): model.family.isLTX && (width == nil || width == 4096)
@@ -71,7 +75,7 @@ nonisolated enum LoRABase: Hashable, Sendable {
     /// Whether any model the app knows of could run it.
     var isSupported: Bool {
         switch self {
-        case .zImage, .flux2, .flux3, .qwenImage, .moss, .unknown: true
+        case .zImage, .flux2, .flux3, .qwenImage, .moss, .ideogram, .unknown: true
         case .ltx(let width): width == nil || width == 4096
         case .flux1, .stableDiffusion: false
         }
@@ -181,6 +185,7 @@ nonisolated struct LoRAFileInfo: Hashable, Sendable {
         let width = attentionWidth(downs)
         let note = [metadata["ss_base_model_version"], metadata["modelspec.architecture"], metadata["base_model"]]
             .compactMap { $0?.lowercased() }.joined(separator: " ")
+        if note.contains("ideogram") { return .ideogram }
         if note.contains("zimage") || note.contains("z-image") || note.contains("z_image") { return .zImage }
         if ["moss-image", "moss_image", "moss image", "mossimage"].contains(where: note.contains) { return .moss }
         if note.contains("qwen") { return .qwenImage }
@@ -200,7 +205,7 @@ nonisolated struct LoRAFileInfo: Hashable, Sendable {
             return parts.count > 3 && parts[0] == "layers" && parts[2] == "proj"
         }) { return .moss }
         if any({ $0.hasPrefix("layers.") || $0.hasPrefix("noise.refiner") || $0.hasPrefix("context.refiner") || $0.hasPrefix("noise_refiner") || $0.hasPrefix("context_refiner") }) {
-            return .zImage
+            return isIdeogram(downs: downs, ups: ups) ? .ideogram : .zImage
         }
         if any({ $0.hasPrefix("down.blocks") || $0.hasPrefix("up.blocks") || $0.hasPrefix("mid.block") || $0.hasPrefix("down_blocks") || $0.hasPrefix("up_blocks") || $0.hasPrefix("mid_block") || $0.hasPrefix("te.") || $0.hasPrefix("te1.") || $0.hasPrefix("te2.") || $0.hasPrefix("text_encoder") }) {
             return .stableDiffusion
@@ -242,6 +247,15 @@ nonisolated struct LoRAFileInfo: Hashable, Sendable {
         if let last = blocks.max(), last >= 19 { return .qwenImage }
         if width == 4096 { return .flux2(width: 4096) }
         return .unknown
+    }
+
+    /// Whether `layers.N…` are Ideogram's: 4608 wide where Z-Image is 3840, on the side of any layer of a
+    /// block that faces the stream, or its own name for the attention's output (`o`; `qkv` is Z-Image's too).
+    private static func isIdeogram(downs: [String: [Int]], ups: [String: [Int]]) -> Bool {
+        let blocks = downs.filter { $0.key.hasPrefix("layers.") }
+        return blocks.contains { path, shape in
+            shape.last == 4608 || path.hasSuffix("attention.o")
+        } || ups.contains { $0.key.hasPrefix("layers.") && $0.value.first == 4608 }
     }
 
     /// LTX's video width, from the input size of the video self-attention's query.

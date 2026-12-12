@@ -53,9 +53,11 @@ models want more, see the table) and room on the disk for the models you pick.
   drop a picture there from Finder or from the history, or paste one. Image models change it as the prompt
   says; video models use it as the first frame of the clip, and LTX also takes a last frame: give
   it both and the prompt says how the clip gets from one to the other. Qwen-Image Edit always
-  needs one. FLUX.2 Klein, FLUX 3 Image Klein and Qwen-Image Edit read several (up to 4, 10 and
-  3): once one is in, a box for the next appears under it, and the prompt names them by their
-  order, "the person from the first picture in the jacket from the second".
+  needs one. FLUX.2 Klein, FLUX 3 Image Klein, Ideogram 4.6 and Qwen-Image Edit read several (up to
+  4, 10, 10 and 3): once one is in, a box for the next appears under it, and the prompt names them by their
+  order, "the person from the first picture in the jacket from the second". Ideogram 4.6 leaves what
+  the edit does not change exactly as it was, pixel for pixel, when the format is the picture's:
+  *Match Picture* sets it.
 - **Image to image.** Z-Image Turbo and Qwen-Image take a *Starting Image* (FLUX.2 Klein too, with
   *Start from It* instead of *Edit It*): the new image grows out of the picture's layout and
   colors, and the prompt says what it becomes. *Change* sets how far it may move away, as the
@@ -84,7 +86,7 @@ models want more, see the table) and room on the disk for the models you pick.
   slower, often finer), the seed (random by default), several images at once, a transparent or white background, *Save memory*, the
   *Live preview* (the image shown as it forms) and *16-bit precision* for Z-Image and Qwen-Image
   (an experiment: different details, no faster on an M1).
-- **LoRAs**, under the model, for Z-Image Turbo, FLUX.2 Klein, FLUX 3 Image Klein, MOSS-Image, Qwen-Image,
+- **LoRAs**, under the model, for Z-Image Turbo, FLUX.2 Klein, FLUX 3 Image Klein, MOSS-Image, Ideogram 4.6, Qwen-Image,
   Qwen-Image Edit, LTX-2.3 and LTX-2.5: a small add-on file (`.safetensors`) trained to bring a person, an object,
   a style or, for the video models, a kind of motion into the model's images and clips. Choose *Add LoRA File…* in its menu, or drop the file on it; the app keeps a
   copy, so it is there next time, and remembers each model's. Up to three apply together, a
@@ -247,6 +249,7 @@ the disk.
 | [FLUX.2 Klein 4B](https://huggingface.co/mflux-community/flux2-klein-4b-mflux-q4) | 24 GB | 4.6 GB | the fastest: 4 steps; also edits a picture as the prompt says · Apache 2.0 |
 | [FLUX 3 Image Klein](https://huggingface.co/black-forest-labs/flux-3-image-klein) | 16 GB | 20.3 GB | Black Forest Labs' newest: photos and legible text in 16 steps; also edits a picture as the prompt says · 5.6B, 8-bit on loading · FLUX Kommunity (free commercial use below $5M yearly revenue), gated: accept its terms on Hugging Face |
 | [MOSS-Image](https://huggingface.co/mlx-community/MOSS-Image-SFT-bf16) | 16 GB | 27.2 GB | long text in English and Chinese, line breaks kept; layouts from JSON prompts with boxes · 5B + Qwen3.5-9B, 8-bit on loading · 50 steps · Apache 2.0 |
+| [Ideogram 4.6](https://huggingface.co/mlx-community/Ideogram-4.6-dev-8bit) | 16 GB | 18.8 GB | posters, logos and signs with exact lettering, and photos; also edits a picture as the prompt says and leaves the rest of it untouched · 9.3B + Qwen3-VL-8B, 8-bit · 12 steps · Ideogram Non-Commercial: free for personal and other non-commercial use, and for commercial use with revenue below US$1M a year ([what it allows](#ideogram-46s-licence)) |
 | [Qwen-Image 2512](https://huggingface.co/mflux-community/qwen-image-2512-mflux-q4) | 32 GB | 27.6 GB | rich scenes and long text · 20B, 4-bit · 20 steps · Apache 2.0 |
 | [Qwen-Image Edit 2511](https://huggingface.co/mflux-community/qwen-image-edit-2511-mflux-q4) | 32 GB | 29 GB | changes a picture as the prompt says and keeps the rest · 20B, 4-bit · 20 steps · Apache 2.0 |
 | [SenseNova-U1.5](https://huggingface.co/mlx-community/SenseNova-U1.5-8B-MoT-8step-4bit) | 16 GB | 11.8 GB | photos, posters and infographics with legible text; also edits a picture as the prompt says · 8B + 8B, 4-bit · 8 steps · Apache 2.0 |
@@ -264,10 +267,11 @@ the disk.
 (so does FLUX 3 Image Klein, more slowly).
 For quick ideas, FLUX.2 Klein; for the finest photos and lettering in a couple of minutes, FLUX 3
 Image Klein. For logos, layouts and lettering, Ming-Image; for long text, Chinese included, or a
-layout given box by box, MOSS-Image, slow (its 50 steps run the model twice each). For crowded scenes
+layout given box by box, MOSS-Image, slow (its 50 steps run the model twice each). For a poster or a
+sign whose words must come out right, Ideogram 4.6, if its licence suits what you do. For crowded scenes
 and long text, Qwen-Image 2512, if you have time to wait. To edit a picture: FLUX.2 Klein in
 seconds, SenseNova-U1.5, or Qwen-Image Edit, the slowest but the one that touches the least
-besides what you asked. For video, LTX-2.5. For a 3D object, Idol: a picture of one object on a
+besides what you asked; Ideogram 4.6 keeps the pixels it did not change exactly as they were. For video, LTX-2.5. For a 3D object, Idol: a picture of one object on a
 plain background, a render or a photo. For a song, MiniMax-Music3: describe the genre, the voice and
 the instruments, write the lyrics with tags such as [verse] and [chorus] on lines of their own, or turn on
 *Instrumental* for a song without words (the model may still add wordless vocals). For a sound effect or
@@ -275,6 +279,18 @@ an ambience, MOSS-SoundEffect: describe what makes the sound, where, and how it 
 
 More checkpoints of the same families can be added from **⋯ → Add Model…** (a Hugging Face
 repository or a local folder; for Klein you can pick the 4B, 9B or base variant).
+
+### Ideogram 4.6's licence
+
+Ideogram 4.6 comes under the Ideogram Non-Commercial Model Agreement, which is downloaded with the
+model (`LICENSE`) and which its [page](https://huggingface.co/mlx-community/Ideogram-4.6-dev-8bit) links.
+In short, and not in its place: personal, research and other non-commercial use is free; commercial use, of
+the model or of the images, is allowed only while your yearly revenue (your company's and its
+affiliates', whatever it comes from) is under US$1 million, and never to offer the model as a service;
+above that you need an agreement with Ideogram. Whatever you make must follow
+[Ideogram's usage policy](https://ideogram.ai/legal/usage-policy). Turbo MLX adds no content filter of
+its own to this or any other model: what you ask for and what you do with it is up to you. Like every
+file the app makes, the images are marked as made by AI in their metadata.
 
 ## How fast is it?
 
@@ -291,6 +307,9 @@ adds a few seconds to load it).
 | FLUX 3 Image Klein | image, 512 × 512 | 32 s |
 | FLUX 3 Image Klein | image, 1024 × 1024 | 2⅓ min |
 | FLUX 3 Image Klein | edit a 600 × 450 picture into 768 × 576 | 1¾ min |
+| Ideogram 4.6 | image, 512 × 512 | 43 s |
+| Ideogram 4.6 | image, 1024 × 1024 | 3 min |
+| Ideogram 4.6 | edit a 640 × 512 picture | 1 min |
 | MOSS-Image | image, 512 × 512 | 4 min |
 | MOSS-Image | image, 1024 × 1024 | 16½ min |
 | Z-Image Turbo 4-bit | image, 1024 × 1024, *Save memory* | 1½ min |
@@ -351,6 +370,7 @@ PNG next to the prompt and settings, in an MP4 in an XMP box.
 | FLUX.2 Klein 4B | 14.1 GB at 1024 px with mflux, 10.1 GB with the native engine | mflux |
 | FLUX 3 Image Klein | 11.2 GB at 1024 px (14.8 GB without *Save memory*), 30 GB at 2048 px | mflux 0.23, to 37–45 dB |
 | MOSS-Image | 9.1 GB at 1024 px (17.1 GB without *Save memory*), 24 GB at 2048 px | OpenMOSS's PyTorch pipeline, to 30–32 dB |
+| Ideogram 4.6 | 11.4 GB up to 1536 px, 15.2 GB at 2048 (22.4 GB at 1024 without *Save memory*) | Ideogram's PyTorch code on a small checkpoint, to 1e-5; mflux's fork on the real weights |
 | Qwen-Image 2512 | 21.3 GB at 1024 px (~43 GB without *Save memory*) | mflux |
 | Qwen-Image Edit 2511 | 33 GB at 672 × 880, without *Save memory* | mflux, to 68 dB |
 | SenseNova-U1.5 | 11.6 GB at 1024 px, 6.9 GB with *Save memory* | SenseTime's PyTorch code, to 29–44 dB |
@@ -385,6 +405,13 @@ images.
   same; both engines' bf16 text encoders are as far from Qwen3.5 run in float32 (1.2% RMS), and from
   the reference's own prompt states the rest of the engine lands at 43 dB. Every step runs the
   transformer twice (guidance, its negative pass skipping block 22).
+- **Ideogram 4.6** is checked against Ideogram's own PyTorch code in float32 on a small checkpoint with
+  random weights: every stage within 1e-5, an edit the same byte for byte. Its original weights (35 GB)
+  were not run here. On the 8-bit pack, against the fork of mflux it was made with: an edit 48.9 dB from the
+  fork's, half of its pixels exactly the picture's in both; an image from a prompt 20.7 dB, the two builds of
+  MLX rounding 16-bit activations apart (both as far from float32), the lettering the same. 1024 × 1024 takes
+  175 s in 12 steps. The autoencoder runs layer by layer, its large convolutions and the transformer's
+  attention in bands, which gives the same image with far less memory: 15.2 GB at 2048 × 2048 instead of 27.
 - **Idol** is measured against Sperid Labs' own code ([idol-sdk](https://github.com/speridlabs/idol-sdk), PyTorch on
   the Mac's GPU) on the same 8-bit pack: an object of 262,144 Gaussians in 50 steps takes 300 s here against 530–607 s
   there, 153 s in 25 steps; picture, encoders and decoders take 6 s of it, the rest is the denoiser's guided steps.
@@ -505,7 +532,7 @@ SwiftUI ── JSON lines (stdin/stdout) ──▶ turbo-engine serve ──▶ 
 ```
 
 - **Engine.** `Engine/` is a Swift package that runs every family of the catalog (FLUX.2 Klein,
-  FLUX 3 Image Klein from BFL's own checkpoint, MOSS-Image from OpenMOSS's (checked against its PyTorch pipeline), Z-Image Turbo, Qwen-Image 2512 and Qwen-Image-Edit 2511, Ming-Image from mflux's checkpoints,
+  FLUX 3 Image Klein from BFL's own checkpoint, MOSS-Image from OpenMOSS's (checked against its PyTorch pipeline), Ideogram 4.6 from mlx-community's pack (checked against Ideogram's PyTorch code), Z-Image Turbo, Qwen-Image 2512 and Qwen-Image-Edit 2511, Ming-Image from mflux's checkpoints,
   SenseNova-U1.5 from mlx-community's, LTX-2.3 and LTX-2.5 from dgrauet's, the SeedVR2 upscaler from its
   original one, Idol from mlx-serve's pack of Sperid Labs' release, checked against idol-sdk, MiniMax-Music3 from
   mlx-community's 4-bit and 8-bit packs, checked against mlx-audio, MOSS-SoundEffect from mlx-community's pack,

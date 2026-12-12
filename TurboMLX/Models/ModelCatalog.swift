@@ -7,6 +7,7 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
     case flux2Klein = "flux2-klein"
     case flux3Klein = "flux3-klein"
     case mossImage = "moss-image"
+    case ideogram46 = "ideogram-4.6"
     case qwenImage = "qwen-image"
     case qwenImageEdit = "qwen-image-edit"
     case senseNova = "sensenova"
@@ -26,6 +27,7 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
         case .flux2Klein: "FLUX.2 Klein"
         case .flux3Klein: "FLUX 3 Image Klein"
         case .mossImage: "MOSS-Image"
+        case .ideogram46: "Ideogram 4.6"
         case .qwenImage: "Qwen-Image"
         case .qwenImageEdit: "Qwen-Image Edit"
         case .senseNova: "SenseNova-U1.5"
@@ -37,6 +39,16 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
         case .minimaxMusic3: "MiniMax-Music3"
         case .mossSoundEffect: "MOSS-SoundEffect"
         case .drawThings: "Draw Things"
+        }
+    }
+
+    /// What the model's licence asks of whoever uses it, shown under the model where its name alone ("Apache
+    /// 2.0") does not say it.
+    var usageNotice: String? {
+        switch self {
+        case .ideogram46:
+            "For personal and other non-commercial use; commercial use only with revenue under US$1 million a year. Turbo MLX adds no content filter: Ideogram’s usage policy applies to what you make."
+        default: nil
         }
     }
 
@@ -63,7 +75,7 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
     var sizeMultiple: Int { self == .senseNova ? 32 : self == .drawThings ? 64 : 16 }
 
     /// A reference image: the first frame of a clip (LTX-2), the picture an image is edited from
-    /// as the prompt says (FLUX.2 Klein, FLUX 3, Qwen-Image Edit, SenseNova) or starts from (Z-Image,
+    /// as the prompt says (FLUX.2 Klein, FLUX 3, Ideogram, Qwen-Image Edit, SenseNova) or starts from (Z-Image,
     /// Qwen-Image, FLUX.2 Klein), the picture an upscaler enlarges.
     /// Draw Things makes its image from one too (image to image, by the Strength).
     var takesReferenceImage: Bool {
@@ -72,8 +84,12 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
 
     /// The families that edit the reference picture as the prompt says, reading it next to the image.
     var editsReference: Bool {
-        self == .flux2Klein || self == .flux3Klein || self == .qwenImageEdit || self == .senseNova
+        self == .flux2Klein || self == .flux3Klein || self == .ideogram46 || self == .qwenImageEdit || self == .senseNova
     }
+
+    /// Ideogram: an edit the size of its picture, or the picture scaled down, comes back with the pixels
+    /// it did not change exactly as they were (`IdeogramSnapback` in the engine, `EditSize` here).
+    var restoresPicture: Bool { self == .ideogram46 }
 
     /// Image to image, as mflux runs it for these families (`--image-strength`): the image starts from
     /// the reference picture mixed with noise, and the first steps are skipped (`ImageToImage` in the
@@ -86,11 +102,12 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
     /// tokens after the image's. FLUX 3 takes ten, `Flux3References.maxReferences` (BFL's pipeline);
     /// FLUX.2 Klein has no limit in the engine or mflux, and four is what BFL's specifications give
     /// [klein] 4B and 9B; Qwen-Image Edit has none either, and Qwen's card (from Edit 2509 on, which
-    /// first read several) finds it at its best with one to three. The others read one picture
+    /// first read several) finds it at its best with one to three. Ideogram's code has no limit but their
+    /// tokens, and the engine takes ten. The others read one picture
     /// (LTX's last frame is a picture of its own).
     var maxReferenceImages: Int {
         switch self {
-        case .flux3Klein: 10
+        case .flux3Klein, .ideogram46: 10
         case .flux2Klein: 4
         case .qwenImageEdit: 3
         default: 1
@@ -114,10 +131,10 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
     var supportsHalfPrecision: Bool { self == .zImageTurbo || self == .qwenImage || self == .qwenImageEdit }
 
     /// The families that take LoRAs: those mflux applies them to, with its mappings, LTX-2 as
-    /// ltx-2-mlx does, and MOSS-Image (the engine's `LoRAAdaptable`).
+    /// ltx-2-mlx does, MOSS-Image and Ideogram (the engine's `LoRAAdaptable`).
     var takesLoRAs: Bool {
         switch self {
-        case .zImageTurbo, .flux2Klein, .flux3Klein, .mossImage, .qwenImage, .qwenImageEdit, .ltx2, .ltx25: true
+        case .zImageTurbo, .flux2Klein, .flux3Klein, .mossImage, .ideogram46, .qwenImage, .qwenImageEdit, .ltx2, .ltx25: true
         case .ming, .senseNova, .seedVR2, .idol, .minimaxMusic3, .mossSoundEffect, .drawThings: false
         }
     }
@@ -140,7 +157,7 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
     var components: [String] {
         switch self {
         case .ming: ["mllm", "connector", "mlp", "transformer", "vae"]
-        case .zImageTurbo, .flux2Klein, .flux3Klein, .mossImage, .qwenImage, .qwenImageEdit: ["transformer", "text_encoder", "vae"]
+        case .zImageTurbo, .flux2Klein, .flux3Klein, .mossImage, .ideogram46, .qwenImage, .qwenImageEdit: ["transformer", "text_encoder", "vae"]
         case .senseNova, .minimaxMusic3: ["."]
         // The MLX pack: Qwen3's shards as OpenMOSS ships them, the DiT and the VAE converted in `mlx/`.
         case .mossSoundEffect: ["text_encoder"]
@@ -172,7 +189,7 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
     var tokenizerFile: String? {
         switch self {
         case .ming: "mllm/tokenizer.json"
-        case .zImageTurbo, .flux2Klein, .mossImage, .qwenImage, .qwenImageEdit: "tokenizer/tokenizer.json"
+        case .zImageTurbo, .flux2Klein, .mossImage, .ideogram46, .qwenImage, .qwenImageEdit: "tokenizer/tokenizer.json"
         // Qwen3-VL's, inside the text encoder's folder.
         case .flux3Klein: "text_encoder/tokenizer.json"
         case .senseNova: "tokenizer.json"
@@ -210,6 +227,8 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
         case .flux3Klein: return weights + ["LICENSE.md", "NOTICE.md", "README.md"]
         // The diffusers folders (OpenMOSS's custom pipeline code is not read), the scheduler's settings.
         case .mossImage: return weights + ["tokenizer/*", "scheduler/*.json", "model_index.json", "LICENSE", "README.md"]
+        // With Ideogram's licence and the notice it asks every copy to carry.
+        case .ideogram46: return weights + ["tokenizer/*", "model_index.json", "LICENSE", "Notice", "README.md"]
         case .ltx2:
             return ["LICENSE", "README.md", "config.json", "embedded_config.json", "quantize_config.json", "split_model.json",
                     "transformer-distilled-1.1.safetensors", "connector.safetensors", "vae_decoder.safetensors",
@@ -339,8 +358,9 @@ nonisolated struct ModelDescriptor: Identifiable, Hashable, Codable, Sendable {
         case .ming, .mossImage, .qwenImage, .qwenImageEdit, .idol, .mossSoundEffect: true
         // The catalog's SenseNova packs are the 8-step distillation, which runs without guidance.
         // MiniMax-Music3's guidance (1.5 for its language models, 1.7 for the flow) is the reference's own, fixed.
+        // Ideogram 4.6 is distilled to run without it too.
         // Draw Things guides as set there (HTTP), or as the model is usually run (gRPC).
-        case .zImageTurbo, .senseNova, .ltx2, .ltx25, .seedVR2, .minimaxMusic3, .drawThings: false
+        case .zImageTurbo, .ideogram46, .senseNova, .ltx2, .ltx25, .seedVR2, .minimaxMusic3, .drawThings: false
         case .flux2Klein, .flux3Klein: isKleinBase
         }
     }
@@ -360,6 +380,7 @@ nonisolated struct ModelDescriptor: Identifiable, Hashable, Codable, Sendable {
         case .flux2Klein: isKleinBase ? 50 : 4
         case .flux3Klein: isKleinBase ? 50 : 16
         case .mossImage: 50
+        case .ideogram46: 12
         case .qwenImage, .qwenImageEdit: 20
         case .senseNova: 8
         case .ltx2, .ltx25: 8
@@ -400,6 +421,7 @@ nonisolated struct ModelDescriptor: Identifiable, Hashable, Codable, Sendable {
         case .flux3Klein: isKleinBase ? 10...60 : 4...32
         // The fewest are for the LoRAs that distill it to 8 and 4 steps.
         case .mossImage: 4...60
+        case .ideogram46: 4...24
         case .qwenImage, .qwenImageEdit: 10...50
         case .senseNova: 4...16
         case .ltx2, .ltx25: 4...8
@@ -517,6 +539,22 @@ enum ModelCatalog {
             sizeBytes: 27_219_787_624,
             quantize: 8,
             license: "Apache 2.0",
+            recommendedMemoryGB: 16,
+            isBuiltIn: true
+        ),
+        // Ideogram 4.6-dev: mlx-community's 8-bit pack, made from ideogram-ai/Ideogram-4.6-dev (gated) at
+        // 3293483f with Ideogram's licence and notice; its 4-bit one loses legible text. Distilled to 12 steps
+        // without guidance. Measured on an M1 Max: 1024 × 1024 in 3 minutes, 512 × 512 in 43 s, an edit of a
+        // 640 × 512 picture in 66; peaking at 11.4 GB up to 1536 px and 15.2 at 2048 with Save memory (22.4 at
+        // 1024 without).
+        ModelDescriptor(
+            name: "Ideogram 4.6 · 16 GB RAM",
+            detail: "Ideogram's 9.3B model: posters, logos and signs with exact lettering, and photos, in 12 steps. Edits pictures as the prompt says and leaves the rest of them untouched. In 8 bits.",
+            family: .ideogram46,
+            source: .huggingFace(repo: "mlx-community/Ideogram-4.6-dev-8bit"),
+            revision: "0c3fda15552f1982fbce85be07587392c4f08814",
+            sizeBytes: 18_838_986_339,
+            license: "Ideogram Non-Commercial",
             recommendedMemoryGB: 16,
             isBuiltIn: true
         ),

@@ -134,6 +134,12 @@ private struct ModelSelection: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(3)
+                if let notice = model.family.usageNotice {
+                    Label(notice, systemImage: "exclamationmark.shield")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(4)
+                }
                 ModelStatusRow(model: model)
                 MemoryWarning(model: model)
             }
@@ -1513,7 +1519,7 @@ private struct Reordering {
 /// The image a clip starts from, or an image is made from: dropped from Finder or from the history
 /// strip, chosen with the open panel, pasted, or picked among the generated images. A clip takes it
 /// as its first frame and the prompt says what happens next, and LTX a second one as its last frame;
-/// FLUX.2 Klein and Qwen-Image Edit change it as the prompt says; Z-Image, Qwen-Image and, when
+/// FLUX.2 Klein, Ideogram and Qwen-Image Edit change it as the prompt says; Z-Image, Qwen-Image and, when
 /// asked, FLUX.2 Klein start the new image from it (image to image), as far from it as Change says.
 /// The models that read several
 /// pictures (`ModelFamily.maxReferenceImages`) show an empty slot under the last one, up to their
@@ -1539,6 +1545,9 @@ private struct ReferenceImageSection: View {
         if isUpscaler { return "Needed. It keeps its proportions; a picture larger than 2048 pixels is reduced to that first." }
         if limit > 1, app.selectedModel?.family.requiresReferenceImage == true {
             return "Needed: the picture to edit, and up to \(limit - 1) more if you like. Each keeps its own proportions, at about the new image’s size, and the prompt can name them by their order: “the first picture”, “the second”. The new image takes the format below."
+        }
+        if app.selectedModel?.family.restoresPicture == true {
+            return "Optional, up to \(limit) pictures. The first is the one the prompt changes: at its own size or scaled down, whatever the edit leaves alone stays exactly as it was. The prompt can name the others by their order: “the second picture”."
         }
         if limit > 1 {
             return "Optional, up to \(limit) pictures. Each keeps its own proportions, at most about a megapixel, and the prompt can name them by their order: “the first picture”, “the second”. The new image takes the format below."
@@ -1597,6 +1606,9 @@ private struct ReferenceImageSection: View {
                     ImageChangeRow(settings: $settings)
                     ProportionsHint(settings: $settings, family: family)
                 }
+            }
+            if let family = app.selectedModel?.family, family.restoresPicture {
+                MatchPictureHint(settings: $settings, family: family)
             }
         } header: {
             Text(isUpscaler ? "Picture to Upscale" : takesLastFrame ? "First and Last Frames" : startsFromImage ? "Starting Image"
@@ -1740,6 +1752,34 @@ private struct ProportionsHint: View {
             size: PixelSize(width: PixelSize.snapped(height * ratio, multiple: multiple), height: PixelSize.snapped(height, multiple: multiple)),
             multiple: multiple
         )
+    }
+}
+
+/// Ideogram puts back the pixels an edit did not change only when the image lines up with the picture: at
+/// another format a line says so, with a button that gives the image the picture's size, or its
+/// proportions when the picture is much larger than the resolution chosen.
+private struct MatchPictureHint: View {
+    @Binding var settings: GenerationSettings
+    let family: ModelFamily
+
+    var body: some View {
+        if let name = settings.referenceImage, let picture = ReferencePicture.size(name) {
+            let size = settings.size(for: family)
+            let matching = EditSize.matching(picture, base: settings.resolution, multiple: family.sizeMultiple)
+            // A picture too small or too long for the sizes the app makes has none that lines up with it.
+            if !EditSize.linesUp(size, with: picture), EditSize.linesUp(matching, with: picture) {
+                HStack(spacing: 8) {
+                    Text(verbatim: "The picture is \(picture.width) × \(picture.height). At \(size.width) × \(size.height) all of it is drawn anew, even what the edit leaves alone.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("Match Picture") { settings.apply(size: matching, multiple: family.sizeMultiple) }
+                        .controlSize(.small)
+                        .help("Change the format to \(matching.width) × \(matching.height), so the parts the edit leaves alone stay exactly as they are")
+                }
+            }
+        }
     }
 }
 
@@ -2695,6 +2735,8 @@ private struct MemoryRows: View {
             "Frees the text encoder (about 5 GB) once the prompt is read. A prompt that was not in the queue yet loads it again."
         case .mossImage:
             "Frees the text encoder (about 8 GB) once the prompt is read: about 9 GB instead of 17 GB at 1024 px. A prompt that was not in the queue yet loads it again, in place of the transformer."
+        case .ideogram46:
+            "Frees the text encoder (about 9 GB) once the prompt is read. A prompt that was not in the queue yet loads it again, in place of the transformer."
         case .senseNova:
             "Frees the half of the model that reads the prompt (about 6 GB) once it is read: about 6 GB instead of 11 GB. A prompt that was not in the queue yet loads it again, in place of the other half."
         case .ltx2:

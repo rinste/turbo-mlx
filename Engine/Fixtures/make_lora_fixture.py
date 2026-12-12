@@ -19,8 +19,11 @@ float32 checkpoint here, in NumPy (W + scale · alpha / rank · B·A), and `veri
 in the spellings its published LoRAs come in: `split` (`layers.N.proj.q`, `.k`, `.v`), `fused` (one `proj.qkv`,
 with the layers outside the blocks) and `kohya` (`lora_unet_layers_N_proj_q`).
 
+Ideogram 4.6's are made and checked the same way: `diffusers` (`attention.to_q`, …, `to_out.0`), `fused`
+(Ideogram's own names, `attention.qkv` and `attention.o`) and `kohya`.
+
 Run it with a Python that has mflux (Engine/Fixtures/requirements.txt), after the fixtures:
-  $PY Engine/Fixtures/make_lora_fixture.py build/fixtures/zimage build/fixtures/klein build/fixtures/flux3 build/fixtures/qwen-image build/fixtures/moss-image
+  $PY Engine/Fixtures/make_lora_fixture.py build/fixtures/zimage build/fixtures/klein build/fixtures/flux3 build/fixtures/qwen-image build/fixtures/moss-image build/fixtures/ideogram
 """
 
 import json
@@ -215,27 +218,42 @@ def make_file(transformer, mapping, accepts, seed: int) -> dict:
     return tensors
 
 
-def moss_image(fixture: Path, out: Path) -> None:
-    """MOSS-Image's files and the checkpoint with each merged in."""
+# The families whose reference applies no LoRAs: how a block's layer splits into query, key and value, what
+# the three are called fused, and the files to write: name → (prefix, whether the layers outside the blocks
+# are in it, whether the three are fused).
+MERGED = {
+    "moss-image": {
+        "block": re.compile(r"^layers\.\d+\.proj\."), "split": re.compile(r"\.proj\.(q|k|v)$"), "fused": ".proj.qkv", "renames": {},
+        "formats": {"split": ("diffusion_model.", False, False), "fused": ("diffusion_model.", True, True), "kohya": ("lora_unet_", True, False)},
+    },
+    # Ideogram's own code (and ComfyUI) fuses the three and calls the attention's output `o`.
+    "ideogram-4.6": {
+        "block": re.compile(r"^layers\.\d+\."), "split": re.compile(r"\.attention\.to_(q|k|v)$"), "fused": ".attention.qkv",
+        "renames": {".attention.to_out.0": ".attention.o"},
+        "formats": {"diffusers": ("transformer.", False, False), "fused": ("diffusion_model.", True, True), "kohya": ("lora_unet_", True, False)},
+    },
+}
+
+
+def merged_files(fixture: Path, family: str, out: Path) -> None:
+    """The family's LoRA files and the checkpoint with each merged in."""
     weights = {}
     for shard in sorted((fixture / "transformer").glob("*.safetensors")):
         weights.update({k: np.array(v) for k, v in mx.load(str(shard)).items()})
-    block = re.compile(r"^layers\.\d+\.proj\.")
-    linears = [k[: -len(".weight")] for k, v in weights.items() if k.endswith(".weight") and v.ndim == 2]
+    spec = MERGED[family]
+    block, split_path = spec["block"], spec["split"]
+    linears = [k[: -len(".weight")] for k, v in weights.items() if k.endswith(".weight") and v.ndim == 2 and "indicator" not in k]
     inner = sorted(p for p in linears if block.match(p))
     outer = sorted(p for p in linears if not block.match(p))
-    split_path = re.compile(r"\.proj\.(q|k|v)$")
-    formats = {
-        "split": ("diffusion_model.", inner, False),
-        "fused": ("diffusion_model.", inner + outer, True),
-        "kohya": ("lora_unet_", inner + outer, False),
-    }
     entries = []
-    for index, (name, (prefix, paths, fused)) in enumerate(formats.items()):
+    for index, (name, (prefix, everywhere, fused)) in enumerate(spec["formats"].items()):
+        paths = inner + outer if everywhere else inner
         rng = np.random.default_rng(200 + index)
         sources: dict[str, list[str]] = {}
         for path in paths:
-            source = split_path.sub(".proj.qkv", path) if fused and block.match(path) else path
+            source = split_path.sub(spec["fused"], path) if fused and block.match(path) else path
+            for theirs, ours in spec["renames"].items() if fused else ():
+                source = source.replace(theirs, ours)
             sources.setdefault(source, []).append(path)
         tensors, merged = {}, dict(weights)
         for source, targets in sources.items():
@@ -263,9 +281,9 @@ def moss_image(fixture: Path, out: Path) -> None:
 def main(fixtures: list[Path]) -> None:
     for fixture in fixtures:
         cfg = json.loads((fixture / "fixture.json").read_text())
-        if cfg.get("family") == "moss-image":
+        if cfg.get("family") in MERGED:
             (fixture / "lora").mkdir(exist_ok=True)
-            moss_image(fixture, fixture / "lora")
+            merged_files(fixture, cfg["family"], fixture / "lora")
             continue
         refs = mx.load(str(fixture / "references.safetensors"))
         out = fixture / "lora"

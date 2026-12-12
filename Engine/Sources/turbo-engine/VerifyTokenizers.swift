@@ -81,6 +81,11 @@ enum VerifyTokenizers {
             let sub = folder.standardizedFileURL == snapshot.standardizedFileURL ? "" : folder.lastPathComponent
             let prompter = try Qwen3Prompter(modelPath: snapshot, folder: sub, maxLength: .max, enableThinking: true)
             return { try prompter.tokenIds($0) }
+        // Ideogram: the turn the model answers, and without it for an edit, whose ids the family cuts off the end.
+        case "ideogram", "ideogram-edit":
+            let prompter = try TemplatePrompter(folder: folder, template: IdeogramModel.template, maxLength: nil, addSpecialTokens: false)
+            let cut = name == "ideogram-edit" ? IdeogramModel.assistantTokens : 0
+            return { Array(prompter.tokenIds($0).dropLast(cut)) }
         case "qwen-image":
             let prompter = try TemplatePrompter(folder: folder, template: QwenImageConfig.template, maxLength: nil, addSpecialTokens: true)
             return { prompter.tokenIds($0) }

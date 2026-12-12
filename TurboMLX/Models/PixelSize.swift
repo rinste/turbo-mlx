@@ -42,6 +42,34 @@ nonisolated struct PixelSize: Hashable, Codable, Sendable {
     var isExperimentalClip: Bool { ltxRenderSize.megapixels > 1.1 }
 }
 
+/// The size of an edit that lines up with its picture, for the models that then put back the pixels they did
+/// not change (`ModelFamily.restoresPicture`; the engine's `IdeogramReferences.alignedSize`, whose rule this is).
+nonisolated enum EditSize {
+    /// Whether an edit asked for at `size` lines up with `picture`: its own size, but for the rounding to
+    /// multiples of 16, or the picture scaled down.
+    static func linesUp(_ size: PixelSize, with picture: PixelSize) -> Bool {
+        guard picture.width > 0, picture.height > 0 else { return false }
+        if abs(size.width - picture.width) < 16, abs(size.height - picture.height) < 16 { return true }
+        // The scales each side rounds from, which must have one in common, below 1.
+        func scales(_ asked: Int, _ own: Int) -> (low: Double, high: Double) {
+            ((Double(asked) - 8) / Double(own), (Double(asked) + 8) / Double(own))
+        }
+        let (width, height) = (scales(size.width, picture.width), scales(size.height, picture.height))
+        let low = max(width.low, height.low)
+        return low <= min(width.high, height.high) && low < 1
+    }
+
+    /// The size to ask an edit of `picture` at: its own where that is not much more than `base`², else its
+    /// proportions at about `base`².
+    static func matching(_ picture: PixelSize, base: Int, multiple: Int = 16) -> PixelSize {
+        guard Double(picture.width * picture.height) > 1.25 * Double(base * base) else {
+            return PixelSize(width: PixelSize.snapped(Double(picture.width), multiple: multiple),
+                             height: PixelSize.snapped(Double(picture.height), multiple: multiple))
+        }
+        return PixelSize.fitting(ratio: Double(picture.width) / Double(picture.height), base: base, multiple: multiple)
+    }
+}
+
 nonisolated enum AspectRatio: String, CaseIterable, Codable, Identifiable, Sendable {
     case square = "1:1"
     case portrait4x5 = "4:5"

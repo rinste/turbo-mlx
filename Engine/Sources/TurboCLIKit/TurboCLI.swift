@@ -144,6 +144,7 @@ struct Session {
                 "guidance_range": [GenerationPlan.guidanceRange.lowerBound, GenerationPlan.guidanceRange.upperBound],
             ] as [String: Any]] : [:]) { first, _ in first } as [String: Any],
         ]
+        if let notice = family.usageNotice { row["license_terms"] = notice }
         if let location { row["path"] = location.path }
         if let url = model.webURL { row["url"] = url.absoluteString }
         return row

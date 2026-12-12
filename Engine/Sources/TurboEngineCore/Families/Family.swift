@@ -20,8 +20,8 @@ public struct FamilyRequest {
     public var fps: Double?
     /// LTX-2.5: the model picks the length the prompt describes, `frames` being the longest.
     public var autoDuration = false
-    /// The pictures an image is edited from, in order: FLUX.2 Klein and Qwen-Image Edit read them
-    /// all, the other families the first (`imagePath`).
+    /// The pictures an image is edited from, in order: FLUX.2 Klein, Qwen-Image Edit, FLUX 3 and Ideogram
+    /// read them all, the other families the first (`imagePath`).
     public var imagePaths: [String]
     public var imagePath: String? { imagePaths.first }
     /// LTX: the picture a clip ends on (its last frame), with or without `imagePath` to start from.
@@ -135,7 +135,7 @@ extension PreviewingFamilyModel {
 /// Loads the model a spec names, by family.
 public enum FamilyLoader {
     /// Families this engine implements, as the app names them.
-    public static let families = ["flux2-klein", "flux3-klein", "moss-image", "z-image-turbo", "qwen-image", "qwen-image-edit", "ming", "sensenova", "ltx-2", "ltx-2.5", "seedvr2", "idol", "minimax-music3", "moss-soundeffect"]
+    public static let families = ["flux2-klein", "flux3-klein", "moss-image", "ideogram-4.6", "z-image-turbo", "qwen-image", "qwen-image-edit", "ming", "sensenova", "ltx-2", "ltx-2.5", "seedvr2", "idol", "minimax-music3", "moss-soundeffect"]
 
     public static func load(_ spec: ModelSpec, loadTokenizer: Bool = true) throws -> FamilyModel {
         let root = URL(fileURLWithPath: spec.path)
@@ -148,6 +148,8 @@ public enum FamilyLoader {
                                   loadTokenizer: loadTokenizer)
         case "moss-image":
             return try MossImageModel(modelPath: root, quantize: spec.quantize, loadTokenizer: loadTokenizer)
+        case "ideogram-4.6":
+            return try IdeogramModel(modelPath: root, quantize: spec.quantize, loadTokenizer: loadTokenizer)
         case "z-image-turbo":
             return try ZImageModel(modelPath: root, config: .turbo, loadTokenizer: loadTokenizer)
         case "qwen-image":

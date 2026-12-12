@@ -43,6 +43,7 @@ enum Verify {
             case "flux2-klein": ok = try VerifyKlein.run(fixture: fixture, json: json, references: references)
             case "flux3-klein": ok = try VerifyFlux3.run(fixture: fixture, json: json, references: references)
             case "moss-image": ok = try VerifyMossImage.run(fixture: fixture, json: json, references: references)
+            case "ideogram-4.6": ok = try VerifyIdeogram.run(fixture: fixture, json: json, references: references)
             case "z-image-turbo": ok = try VerifyZImage.run(fixture: fixture, json: json, references: references)
             case "qwen-image": ok = try VerifyQwenImage.run(fixture: fixture, json: json, references: references)
             case "qwen-image-edit": ok = try VerifyQwenImageEdit.run(fixture: fixture, json: json, references: references)
@@ -60,6 +61,7 @@ enum Verify {
             let reference = family == "ltx-2" ? "ltx-2-mlx" : family == "sensenova" ? "SenseTime's PyTorch code"
                 : family == "moss-image" ? "OpenMOSS's PyTorch pipeline" : family == "idol" ? "idol-sdk's PyTorch code" : family == "minimax-music3" ? "mlx-audio"
                 : family == "moss-soundeffect" ? "OpenMOSS's PyTorch code (its goldens) and transformers" : family == "qwen2.5-vl" ? "mlx-vlm"
+                : family == "ideogram-4.6" ? "Ideogram's PyTorch code"
                 : "mflux"
             print(ok ? "OK: the \(family) port matches \(reference) on this checkpoint" : "FAILED: see the stages above")
             return ok

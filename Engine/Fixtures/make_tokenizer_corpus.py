@@ -8,7 +8,8 @@ It reads the tokenizers of the catalog's checkpoints from the Hugging Face cache
 catalog names) with `transformers`' fast tokenizers, which mflux and ltx-2-mlx call, and records,
 for each pipeline, the folder it read and the ids of every prompt, built as the families build
 them: FLUX.2 Klein and Z-Image with Qwen3's chat template (thinking off and on), FLUX 3 with Qwen3-VL's,
-MOSS-Image with Qwen3.5's (thinking on), Qwen-Image and
+MOSS-Image with Qwen3.5's (thinking on), Ideogram with Qwen3-VL's (what it reads for an image, and without the last
+turn for an edit), Qwen-Image and
 Qwen-Image Edit with their templates around the prompt, Ming-Image with its template and no
 special tokens, LTX-2's Gemma 3 with `<bos>` and the prompt stripped, SenseNova-U1.5 with its
 "neo1_0" generation query (and the unconditional one, the same for every prompt), and its edit
@@ -103,6 +104,9 @@ PIPELINES = [
     ("qwen3-vl-chat", "black-forest-labs/flux-3-image-klein", "337337621b8526e120f2275d250242f4a6bedd75", "text_encoder"),
     # MOSS-Image's Qwen3.5 template with thinking on (it opens the think block), as `encode_prompt` renders it.
     ("qwen35-chat-thinking", "mlx-community/MOSS-Image-SFT-bf16", "ea698e99312015505884559ebad94b4a5a0d0753", "tokenizer"),
+    # Ideogram 4.6's Qwen3-VL-8B template, for an image and for an edit (`Ideogram4_6Pipeline._tokenize`).
+    ("ideogram", "mlx-community/Ideogram-4.6-dev-8bit", "0c3fda15552f1982fbce85be07587392c4f08814", "tokenizer"),
+    ("ideogram-edit", "mlx-community/Ideogram-4.6-dev-8bit", "0c3fda15552f1982fbce85be07587392c4f08814", "tokenizer"),
     ("qwen-image", "mflux-community/qwen-image-2512-mflux-q4", "ec35d366eeb701838007c1720c3d80f2f7fbf9f4", "tokenizer"),
     ("qwen-image-edit", "mflux-community/qwen-image-edit-2511-mflux-q4", "720ad94d982b3dc22f9122ee96af31221d542d47", "tokenizer"),
     ("ming", "joeynyc/Ming-Image-0.1-Design-mflux-q8-te5", "3adb8aaef779f9b3fa4621acebeba97bb4010d42", "mllm"),
@@ -212,6 +216,10 @@ def pipeline_ids(name: str, tokenizer, prompt: str) -> list[int]:
         # Flux3PromptEncoder.tokenize: the chat template, then the tokenizer's defaults.
         text = tokenizer.apply_chat_template([{"role": "user", "content": prompt}], tokenize=False, add_generation_prompt=True)
         return tokenizer(text)["input_ids"]
+    if name in ("ideogram", "ideogram-edit"):
+        # `Ideogram4_6Pipeline._tokenize`, with `add_generation_prompt` only where there is no reference picture.
+        text = f"<|im_start|>user\n{prompt}<|im_end|>\n" + ("<|im_start|>assistant\n" if name == "ideogram" else "")
+        return tokenizer(text, add_special_tokens=False)["input_ids"]
     if name == "qwen-image":
         return tokenizer(QWEN_IMAGE_TEMPLATE.format(prompt), add_special_tokens=True)["input_ids"]
     if name == "qwen-image-edit":

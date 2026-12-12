@@ -80,6 +80,13 @@ enum Bench {
             Run(label: "1024², 50 steps, CFG", width: 1024, height: 1024, steps: 50, guidance: 3),
             Run(label: "1024², 50 steps, CFG", width: 1024, height: 1024, steps: 50, guidance: 3, lowRam: true),
         ]),
+        Entry(repo: "mlx-community/Ideogram-4.6-dev-8bit", family: "ideogram-4.6", defaultSteps: 12, runs: [
+            Run(label: "512², 12 steps", width: 512, height: 512, steps: 12),
+            Run(label: "1024², 12 steps", width: 1024, height: 1024, steps: 12),
+            Run(label: "1024², 12 steps", width: 1024, height: 1024, steps: 12, lowRam: true),
+            // The picture's own size: generated on its grid, then the untouched pixels put back.
+            Run(label: "edit, 640 × 512, 12 steps", width: 640, height: 512, steps: 12, picture: (640, 512), prompt: editPrompt),
+        ]),
         Entry(repo: "mflux-community/z-image-turbo-mflux-q4", family: "z-image-turbo", defaultSteps: 9, runs: [
             Run(label: "512², 9 steps", width: 512, height: 512, steps: 9),
             Run(label: "1024², 9 steps", width: 1024, height: 1024, steps: 9, lowRam: true),

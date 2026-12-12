@@ -1,0 +1,15 @@
+# Ideogram 4.6's reference is Ideogram's own PyTorch code, https://github.com/ideogram-oss/ideogram4.6
+# (Apache 2.0, commit 8d4685de27e2ba222dee8c757842c923f4cbb67d): clone it and give its path to
+# make_ideogram_fixture.py. The Python that runs it needs these packages (diffusers only to write the
+# VAE in the repository's layout; mlx only for make_lora_fixture.py).
+torch==2.14.0
+transformers==5.17.0
+diffusers==0.38.0
+opencv-python-headless==5.1.0
+safetensors
+einops
+pillow==12.3.0
+numpy
+accelerate
+requests
+mlx==0.32.2

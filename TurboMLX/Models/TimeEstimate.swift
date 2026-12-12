@@ -105,10 +105,10 @@ enum TimeEstimate {
             } else {
                 // 16 × 16 pixels per token; FLUX.2 Klein reads its reference images' tokens in every
                 // pass too, FLUX 3 a single picture whole and several as Klein does, and Qwen-Image
-                // Edit each picture's, encoded at about the image's size.
+                // Edit each picture's, encoded at about the image's size; Ideogram's, 32 × 32 pixels each.
                 let referenceTokens = switch model.family {
-                case .flux2Klein, .flux3Klein, .qwenImageEdit:
-                    TimeEstimate.tokens(of: references, family: model.family, imagePixels: pixels)
+                case .flux2Klein, .flux3Klein, .qwenImageEdit, .ideogram46:
+                    TimeEstimate.tokens(of: references, family: model.family, size: size)
                 default: 0.0
                 }
                 stepUnits = Array(repeating: (cfg ? 2 : 1) * Self.attended(pixels / 256 + referenceTokens) / 1000, count: max(steps, 0))
@@ -154,6 +154,9 @@ enum TimeEstimate {
         // unit), decodes 0.3 / 1.0 s; reading the prompt 1.4 s. Its weights are read and quantized
         // when first used, and with Save memory the transformer again after a new prompt (~14 s).
         case .mossImage: Rates(denoise: 2.2, decode: 1, fixed: 1.5, load: 12)
+        // 12 steps at 512 / 1024 px in 42 and 174 s (3.24 and 3.03 s a unit), an edit at 640 × 512 in 64 (3.13);
+        // decodes 0.3 / 1.5 s, reading the prompt half a second (12 December 2026).
+        case .ideogram46: Rates(denoise: 3.1, decode: 1.4, fixed: 0.8, load: 5)
         case .zImageTurbo: Rates(denoise: 2.5, decode: 1, fixed: 0.5, load: 3)
         // With CFG, Ming-Image takes three times as long, not two.
         case .ming: Rates(denoise: cfg ? 3.55 : 2.3, decode: 2, fixed: 1.3, load: 5)
@@ -269,9 +272,9 @@ enum TimeEstimate {
     }()
 
     /// The tokens `references`, files of the references folder, add to each pass of a family that reads
-    /// several, for an image of `imagePixels`.
-    static func tokens(of references: [String], family: ModelFamily, imagePixels: Double) -> Double {
-        ReferenceTokens.count(of: references.map(ReferencePicture.sizeOrEmpty), family: family, imagePixels: imagePixels)
+    /// several, for an image of `size`.
+    static func tokens(of references: [String], family: ModelFamily, size: PixelSize) -> Double {
+        ReferenceTokens.count(of: references.map(ReferencePicture.sizeOrEmpty), family: family, size: size)
     }
 
     private static func median(_ values: [Double]) -> Double? {

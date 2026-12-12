@@ -75,7 +75,7 @@ struct GenerationPlan {
         let limit = family.maxReferenceImages
         if options.images.count > limit {
             throw CLIError.usage(limit == 1
-                ? "\(name) takes one input picture; FLUX.2 Klein, FLUX 3 Image Klein and Qwen-Image Edit take several"
+                ? "\(name) takes one input picture; FLUX.2 Klein, FLUX 3 Image Klein, Ideogram 4.6 and Qwen-Image Edit take several"
                 : "\(name) takes at most \(limit) input pictures")
         }
         if options.lastImage != nil, !family.takesLastFrame {
@@ -182,11 +182,13 @@ struct GenerationPlan {
             if let custom = options.size {
                 size = PixelSize(width: PixelSize.snapped(Double(custom.width), multiple: multiple),
                                  height: PixelSize.snapped(Double(custom.height), multiple: multiple))
+            } else if family.restoresPicture, options.aspect == nil, let picture = pictures.first, picture.width > 0, picture.height > 0 {
+                size = EditSize.matching(picture, base: options.resolution ?? Self.defaultResolution, multiple: multiple)
             } else {
                 size = PixelSize.fitting(ratio: shape, base: options.resolution ?? Self.defaultResolution, multiple: multiple)
             }
         }
-        references = starts ? 0 : ReferenceTokens.megapixels(of: pictures, family: family, imagePixels: Double(size.width * size.height))
+        references = starts ? 0 : ReferenceTokens.megapixels(of: pictures, family: family, size: size)
 
         if family.media == .video {
             let fps = options.fps ?? Self.defaultFrameRate

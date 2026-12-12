@@ -243,6 +243,7 @@ enum MCPTools {
             entry["steps"] = ["default": model.defaultSteps, "min": model.stepRange.lowerBound, "max": model.stepRange.upperBound]
             if model.supportsGuidance { entry["guidance"] = model.defaultGuidance }
             if let license = model.license { entry["license"] = license }
+            if let notice = family.usageNotice { entry["license_terms"] = notice }
         } else {
             entry["runs_in"] = "Draw Things"
         }
@@ -425,6 +426,7 @@ enum MCPTools {
            let picture = settings.referenceImage.flatMap(ReferencePicture.size), picture.width > 0, picture.height > 0 {
             let ratio = Double(picture.width) / Double(picture.height)
             let size = family.media == .video ? PixelSize.clip(ratio: ratio, resolution: settings.videoResolution)
+                : family.restoresPicture ? EditSize.matching(picture, base: settings.resolution, multiple: family.sizeMultiple)
                 : PixelSize.fitting(ratio: ratio, base: settings.resolution, multiple: family.sizeMultiple)
             settings.usesCustomSize = true
             settings.customWidth = size.width

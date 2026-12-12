@@ -14,11 +14,14 @@ nonisolated enum MemoryEstimate {
         var floor: Double
         var base: Double
         var perMegapixel: Double
+        var perReferenceMegapixel = MemoryEstimate.perReferenceMegapixel
+        /// The most reference megapixels that add to it.
+        var maxReferenceMegapixels = Double.infinity
 
         /// The reference images' tokens go through every pass beside the image's: they weigh on the
         /// transformer's phase, the floor, not on the decoding the line follows.
         func gigabytes(_ megapixels: Double, references: Double) -> Double {
-            max(floor + MemoryEstimate.perReferenceMegapixel * references, base + perMegapixel * megapixels)
+            max(floor + perReferenceMegapixel * min(references, maxReferenceMegapixels), base + perMegapixel * megapixels)
         }
     }
 
@@ -71,7 +74,11 @@ nonisolated enum MemoryEstimate {
     // 1536, above 2048 by 3 and 9 GB. MOSS-Image, 8 bits on loading (18 October 2026): with Save memory 8.3 / 9.1 /
     // 15.7 / 24.0 GB at 512 / 1024 / 1536 / 2048 (a new prompt the same: the transformer goes before the encoder
     // returns), the decode setting it from 1536 px; without, the encoder's 8.3 GB more, 14.7 / 17.1 measured. The lines
-    // run through 1536 and 2048, 0.6–1 GB above 1024.
+    // run through 1536 and 2048, 0.6–1 GB above 1024. Ideogram 4.6, 8 bits (12 December 2026): with Save memory
+    // 10.6 / 11.4 / 11.4 / 15.2 GB at 512 / 1024 / 1536 / 2048, a new prompt the same, ten pictures 11.8 (the encoder,
+    // the transformer and the decoder are never two in memory); without, 20.5 / 22.4 / 27.1 and 33.8 worked out from
+    // the two. Reading a single picture of 4 MP, 1.05 megapixels of tokens, takes 9.2 GB, beside everything else only
+    // without Save memory: 27.7. Several are read one at a time, at 1 MP each: ten of them, 21.6.
     private static func peaks(_ id: String, lowMemory: Bool) -> Peak? {
         switch (id, lowMemory) {
         case ("mflux-community/flux2-klein-4b-mflux-q4", _): Peak(floor: 6.3, base: 3.8, perMegapixel: 8.46)
@@ -89,6 +96,10 @@ nonisolated enum MemoryEstimate {
         case ("black-forest-labs/flux-3-image-klein", true): Peak(floor: 6.8, base: 2.0, perMegapixel: 8.81)
         case ("mlx-community/MOSS-Image-SFT-bf16", false): Peak(floor: 14.7, base: 13.3, perMegapixel: 4.55)
         case ("mlx-community/MOSS-Image-SFT-bf16", true): Peak(floor: 8.3, base: 5.0, perMegapixel: 4.55)
+        case ("mlx-community/Ideogram-4.6-dev-8bit", false):
+            Peak(floor: 20.5, base: 18.45, perMegapixel: 3.67, perReferenceMegapixel: 6.9, maxReferenceMegapixels: 1.05)
+        case ("mlx-community/Ideogram-4.6-dev-8bit", true):
+            Peak(floor: 11.4, base: -0.15, perMegapixel: 3.67, perReferenceMegapixel: 0.2)
         case ("numz/SeedVR2_comfyUI", _): Peak(floor: 10.7, base: 7.0, perMegapixel: 0.66)
         case ("mlx-community/SenseNova-U1.5-8B-MoT-8step-4bit", false): Peak(floor: 10.9, base: 10.7, perMegapixel: 0.3)
         case ("mlx-community/SenseNova-U1.5-8B-MoT-8step-4bit", true): Peak(floor: 7.7, base: 7.5, perMegapixel: 0.2)

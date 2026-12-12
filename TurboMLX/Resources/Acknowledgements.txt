@@ -17,6 +17,8 @@ The engine's Swift ports follow these projects:
     https://github.com/OpenSenseNova/SenseNova-U1
   MOSS-Image: MOSS-Image, from OpenMOSS's own pipeline
     https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT
+  Ideogram: Ideogram 4.6, from Ideogram's own code; its weights come under their own license
+    https://github.com/ideogram-oss/ideogram4.6
   Idol: Idol, from Sperid Labs' own code (idol-sdk)
     https://github.com/speridlabs/idol-sdk
   BiRefNet: the cutout of the picture Idol makes an object of
@@ -837,9 +839,9 @@ SOFTWARE.
 Apache License 2.0
 ================================================================================
 
-The license of SenseNova-U1, MOSS-Image, Idol, minimax-music3-mlx, diffusers,
-MOSS-TTS, ftfy, tokenizers, swift-numerics, metal-cpp, and SeedVR2's text
-embedding:
+The license of SenseNova-U1, MOSS-Image, Ideogram, Idol, minimax-music3-mlx,
+diffusers, MOSS-TTS, ftfy, tokenizers, swift-numerics, metal-cpp, and SeedVR2's
+text embedding:
 
 Apache License
                            Version 2.0, January 2004

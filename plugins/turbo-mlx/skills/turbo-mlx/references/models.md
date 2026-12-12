@@ -11,6 +11,7 @@ says what each model is good at, from the Turbo MLX README.
 | `flux2-klein-4b-mflux-q4` | image, edit | 24 GB | 4.6 GB | the fastest (4 steps); edits a picture, up to four references (`--image` twice), or starts from one with `--strength` |
 | `flux-3-image-klein` | image, edit | 16 GB | 20.3 GB | the finest photos and legible text; **gated**: accept its terms on Hugging Face |
 | `MOSS-Image-SFT-bf16` | image | 16 GB | 27.2 GB | long text in English and Chinese, layouts from JSON prompts; slow (50 steps) |
+| `Ideogram-4.6-dev-8bit` | image, edit | 16 GB | 18.8 GB | posters, logos and signs with exact lettering; edits that leave the rest of the picture untouched, up to ten references; non-commercial licence (commercial below US$1M yearly revenue) |
 | `qwen-image-2512-mflux-q4` | image | 32 GB | 27.6 GB | rich scenes and long text; slow; starts from a picture with `--strength` |
 | `qwen-image-edit-2511-mflux-q4` | edit | 32 GB | 29 GB | changes a picture as asked and keeps the rest; needs `--image` |
 | `SenseNova-U1.5-8B-MoT-8step-4bit` | image, edit | 16 GB | 11.8 GB | photos, posters, infographics with legible text |
@@ -27,6 +28,8 @@ says what each model is good at, from the Turbo MLX README.
 
 - First try, 16 GB: `z-image-turbo-mflux-q4` or `SenseNova-U1.5-8B-MoT-8step-4bit`.
 - Quick ideas: `flux2-klein-4b-mflux-q4`. Best photos and lettering: `flux-3-image-klein`.
+- Exact lettering on posters and signs, or an edit that must not touch the rest of the picture:
+  `Ideogram-4.6-dev-8bit` (minutes, not seconds; non-commercial licence).
 - Logos, layouts, lettering, transparency: `Ming-Image-0.1-Design-mflux-q8-te5`.
 - Long text or Chinese, layouts box by box: `MOSS-Image-SFT-bf16` (slow).
 - Edits: `flux2-klein-4b-mflux-q4` in seconds, `SenseNova-U1.5-8B-MoT-8step-4bit`, or

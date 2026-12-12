@@ -72,6 +72,7 @@ downloading (see the table in [references/models.md](references/models.md)):
 | Fast drafts, quick edits of a picture | `flux2-klein-4b-mflux-q4` | 24 GB |
 | Best photos and lettering, edits | `flux-3-image-klein` (gated) | 16 GB |
 | Logos, layouts, transparent PNG | `Ming-Image-0.1-Design-mflux-q8-te5` | 24 GB |
+| Posters and signs with exact lettering; edits that leave the rest untouched | `Ideogram-4.6-dev-8bit` (non-commercial licence) | 16 GB |
 | Posters, infographics, edits | `SenseNova-U1.5-8B-MoT-8step-4bit` | 16 GB |
 | Edit a picture, touching only what is asked | `qwen-image-edit-2511-mflux-q4` | 32 GB |
 | Video with sound | `ltx-2.5-mlx-q4` (gated) or `ltx-2.3-mlx-q4` | 32 GB |
@@ -88,8 +89,11 @@ downloading (see the table in [references/models.md](references/models.md)):
 - **Gated models** (FLUX 3 Image Klein, LTX-2.5) need the user to accept the terms on
   huggingface.co and a Hugging Face token (`HF_TOKEN`, or `hf auth login`). Exit 5 means exactly
   that: tell the user, never accept terms or create tokens for them.
-- **Respect the licences** the catalog lists (`license` in `turbo models --json`); MiniMax-Music3
-  asks to credit the model and forbids songs that imitate real artists.
+- **Respect the licences** the catalog lists (`license`, and `license_terms` where it has limits, in
+  `turbo models --json`); MiniMax-Music3
+  asks to credit the model and forbids songs that imitate real artists; Ideogram 4.6 is for
+  non-commercial use, or commercial use by those with revenue under US$1 million a year: ask before
+  using it for a business.
 - **One generation at a time.** Never start two `turbo generate` in parallel; batch with `--count`
   instead. Exit 6 means the app (or another turbo) is generating: wait and retry, or pass `--wait`.
 - **Never remove a model** unless the user asks; `turbo remove <id> --yes` deletes it from the
@@ -118,17 +122,21 @@ turbo generate qwen-image-2512-mflux-q4 "a crowded night market in Taipei" --neg
 
 # Edit a picture as the prompt says
 turbo generate qwen-image-edit-2511-mflux-q4 "make it winter, snow on the roofs" --image photo.png --out winter.png
+turbo generate Ideogram-4.6-dev-8bit "change the sign to read CLOSED" --image shop.png --out closed.png
 turbo generate flux2-klein-4b-mflux-q4 "put the cat from the second picture on the sofa" --image room.png --image cat.png
 
 # Start from a picture instead of editing it: the prompt describes the whole new image, --strength
 # how far it may go from the picture (0.05-0.95; 0.3 changes details, 0.75 keeps layout and colors)
 turbo generate z-image-turbo-mflux-q4 "an oil painting of a harbor at dawn" --image photo.png --strength 0.6
 
-# LoRAs, up to 3 together, each with its own scale (Z-Image, FLUX.2/3 Klein, MOSS-Image, Qwen-Image, LTX)
+# LoRAs, up to 3 together, each with its own scale (Z-Image, FLUX.2/3 Klein, MOSS-Image, Ideogram, Qwen-Image, LTX)
 turbo generate z-image-turbo-mflux-q4 "portrait of an astronaut" --lora ~/loras/style.safetensors --lora-scale 0.8
 turbo generate z-image-turbo-mflux-q4 "portrait of an astronaut" \
   --lora ~/loras/person.safetensors --lora-scale 1 --lora ~/loras/style.safetensors --lora-scale 0.6
 ```
+
+Ideogram gives back the pixels its edit did not change exactly as they were when the image has the
+picture's own size or proportions, as it does without `--size` and `--aspect`: leave them out.
 
 A LoRA is made for one model: ask the user which file goes with which, and for its trigger words,
 which belong in the prompt.

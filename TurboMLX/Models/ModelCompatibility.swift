@@ -25,6 +25,8 @@ nonisolated enum ModelCompatibility {
         "black-forest-labs/flux.2-klein-base-9b": (.flux2Klein, "flux2-klein-base-9b"),
         "openmoss-team/moss-image-sft": (.mossImage, nil),
         "openmoss-team/moss-image-base": (.mossImage, nil),
+        // Not Ideogram 4.0, whose two transformers run with guidance.
+        "ideogram-ai/ideogram-4.6-dev": (.ideogram46, nil),
         "qwen/qwen-image": (.qwenImage, nil),
         "qwen/qwen-image-2512": (.qwenImage, nil),
         "qwen/qwen-image-edit-2511": (.qwenImageEdit, nil),
@@ -63,6 +65,7 @@ nonisolated enum ModelCompatibility {
         let name = model.id.lowercased()
         if name.contains("ming-image") { return (.ming, nil) }
         if name.contains("moss-image") { return (.mossImage, nil) }
+        if name.contains("ideogram-4.6") { return (.ideogram46, nil) }
         if name.contains("moss-soundeffect-v2") { return (.mossSoundEffect, nil) }
         if name.contains("z-image-turbo") { return (.zImageTurbo, nil) }
         if name.contains("qwen-image-edit-2511") { return (.qwenImageEdit, nil) }

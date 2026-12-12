@@ -33,6 +33,18 @@ import TurboEngineCore
         }
     }
 
+    /// The app knows which edits Ideogram lines up with their picture by the engine's own rule.
+    @Test func editsLineUpAsTheEngineSays() {
+        let sizes = [(1000, 750), (1008, 752), (992, 736), (1024, 768), (1024, 1024), (512, 384), (4032, 3024), (3024, 4032), (333, 1000), (2048, 1536)]
+        for picture in sizes {
+            for asked in sizes {
+                let engine = IdeogramReferences.alignedSize(picture: picture, width: asked.0, height: asked.1) != nil
+                let app = EditSize.linesUp(PixelSize(width: asked.0, height: asked.1), with: PixelSize(width: picture.0, height: picture.1))
+                #expect(engine == app, "\(asked) from \(picture)")
+            }
+        }
+    }
+
     /// The keys of what the app and the tool added since the wire was first written are the engine's.
     @Test func strengthLoRAsAndLargeClipsReachTheEngine() throws {
         func params(_ id: String, _ configure: (inout GenerateOptions) -> Void) throws -> GenerationParams? {

@@ -213,6 +213,33 @@ import Testing
         #expect(throws: CLIError.self) { try plan("mlx-community/MiniMax-Music3-4bit") { $0.prompt = nil; $0.instrumental = true } }
     }
 
+    /// Ideogram puts back the pixels an edit did not change when the image lines up with its picture, so an edit
+    /// with no size of its own takes the picture's, or its proportions where it is much larger than the resolution.
+    @Test func anIdeogramEditLinesUpWithItsPicture() throws {
+        let id = "mlx-community/Ideogram-4.6-dev-8bit"
+        func size(_ picture: PixelSize, _ configure: (inout GenerateOptions) -> Void = { _ in }) throws -> PixelSize {
+            try GenerationPlan(options: options(id) { $0.images = ["/in/a.png"]; configure(&$0) }, model: catalogModel(id), memory: 64,
+                               pictureSize: { _ in picture }).size
+        }
+        #expect(try size(PixelSize(width: 1000, height: 750)) == PixelSize(width: 1008, height: 752))
+        #expect(try size(PixelSize(width: 600, height: 450)) == PixelSize(width: 608, height: 448))
+        for picture in [PixelSize(width: 4032, height: 3024), PixelSize(width: 3024, height: 4032), PixelSize(width: 1920, height: 1080)] {
+            let made = try size(picture)
+            #expect(made.width < picture.width && EditSize.linesUp(made, with: picture), "\(picture.width) × \(picture.height)")
+        }
+        // A format asked for is the one made.
+        #expect(try size(PixelSize(width: 1000, height: 750)) { $0.aspect = .square } == PixelSize(width: 1024, height: 1024))
+        #expect(!EditSize.linesUp(PixelSize(width: 1024, height: 1024), with: PixelSize(width: 1000, height: 750)))
+    }
+
+    /// Ideogram's reference tokens cover 32 × 32 pixels, a quarter of the others'.
+    @Test func ideogramsPicturesWeighAQuarter() throws {
+        let id = "mlx-community/Ideogram-4.6-dev-8bit"
+        let plan = try GenerationPlan(options: options(id) { $0.images = ["/in/a.png"]; $0.size = PixelSize(width: 512, height: 512) },
+                                      model: catalogModel(id), memory: 64, pictureSize: { _ in PixelSize(width: 2048, height: 1024) })
+        #expect(abs(plan.references - 2.097152 / 4) < 0.001)
+    }
+
     /// FLUX 3 reads up to ten references, FLUX.2 Klein four, Qwen-Image Edit three
     /// (ModelFamily.maxReferenceImages); the rest one.
     @Test func severalReferencesWhereTheEngineReadsThem() throws {
