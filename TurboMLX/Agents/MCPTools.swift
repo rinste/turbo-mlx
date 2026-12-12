@@ -19,7 +19,7 @@ enum MCPTools {
     - Call list_models first. Only a model with "downloaded": true can generate; the user downloads models in Turbo MLX (several GB each), so ask them rather than settle for a model that is not there. "fits_this_mac" says whether its memory needs fit.
     - generate queues the work and returns its jobs at once. get_job with wait_seconds (50 at a time is safe) says when a job is done, gives the path of its file and shows the image. An image takes seconds to a minute, a clip several minutes; jobs run one at a time, after those the user queued in the window.
     - The user names a result by the number under it in Turbo MLX's history ("image 3", "#3"): give that number wherever a job_id goes.
-    - To edit a picture, animate it, upscale it or make a 3D object of it, give reference_image: the number or job_id of an earlier result, or the path of a picture on this Mac.
+    - To edit a picture, animate it, upscale it or make a 3D object of it, give reference_image: the number or job_id of an earlier result, or the path of a picture on this Mac. A model that lists more_reference_images reads several at once, a person and a place for instance: the prompt names them by their order, "the first picture", "the second picture".
     - To make a result again, changed or with another model, get_job on it gives what it was made with, under the names generate takes. Another model has its own steps, guidance and LoRAs: carry over the prompt and the size, and those only if the user asks.
     - A model whose list_models entry lists "loras" (the user's, added in the app) takes up to \(LoRAChoice.maxCount) of them together, a person and a style for instance: give their names in loras, each with its strength. Put a LoRA's trigger_words, when it has some, in the prompt.
     - save_to copies the result to a file or folder you name. Without it, the path is inside the app's own folder, which macOS may ask the user about before letting you read it.
@@ -28,6 +28,8 @@ enum MCPTools {
     private static let jobID: [String: Any] = ["type": "string", "description": "The job_id generate returned, or a result's number in Turbo MLX's history, such as 3."]
     private static let aspects = AspectRatio.allCases.map(\.rawValue)
     private static let details = ObjectDetail.choices.map(\.label)
+    /// The most pictures any model reads after the first.
+    private static let moreReferences = (ModelFamily.allCases.map(\.maxReferenceImages).max() ?? 1) - 1
 
     static let list: [[String: Any]] = [
         [
@@ -75,6 +77,10 @@ enum MCPTools {
                     "lyrics": ["type": "string", "description": "A song's lyrics, section tags such as [verse] and [chorus] on lines of their own."],
                     "instrumental": ["type": "boolean", "description": "A song without words. A song given no lyrics is one."],
                     "reference_image": ["type": "string", "description": "The picture to start from: the number or job_id of an earlier result, or the path of an image on this Mac (a clip stands for its first frame). Needed by the edit, upscale and 3D models; a clip starts on it."],
+                    "more_reference_images": [
+                        "type": "array", "maxItems": moreReferences, "items": ["type": "string"],
+                        "description": "Images, for the models that list it: further pictures to make the image from, after reference_image, each given as it is. The prompt names them by their order: reference_image is \"the first picture\", these are \"the second picture\" and on.",
+                    ] as [String: Any],
                     "last_frame_image": ["type": "string", "description": "LTX clips: the picture the clip ends on, given as reference_image."],
                     "scale": ["type": "number", "description": "The upscaler: 2, 3 or 4 times the picture's sides. 2 if left out."],
                     "softness": ["type": "number", "description": "The upscaler: 0 to 1, how much the picture is softened before it is enlarged, for smoother results from a noisy or over-sharpened one. 0 if left out."],
@@ -207,6 +213,7 @@ enum MCPTools {
         if family.isLTX { inputs += ["mode", "negative_prompt (mode quality)", "guidance (mode quality)", "fps"] }
         if family.picksDuration { inputs.append("auto_duration") }
         if family.takesReferenceImage { inputs.append(family.requiresReferenceImage ? "reference_image (required)" : "reference_image") }
+        if family.maxReferenceImages > 1 { inputs.append("more_reference_images (up to \(family.maxReferenceImages - 1))") }
         if family.takesLastFrame { inputs.append("last_frame_image") }
         if family.media == .image || family.media == .video, !family.isUpscaler { inputs += ["aspect_ratio", "resolution", "width", "height"] }
         if family.isSong { inputs += ["lyrics", "instrumental"] }
@@ -397,6 +404,9 @@ enum MCPTools {
         if family.takesReferenceImage {
             settings.referenceImage = try await reference("reference_image", arguments, app: app)
         }
+        if let given = arguments["more_reference_images"] {
+            settings.moreReferenceImages = try await moreReferences(given, for: model, after: settings.referenceImage, app: app)
+        }
         if family.takesLastFrame {
             settings.lastFrameImage = try await reference("last_frame_image", arguments, app: app)
         }
@@ -438,13 +448,40 @@ enum MCPTools {
     /// A picture an agent gives: a result of the history by its number or job_id, the picture the helper read
     /// for it (`<key>_data`, base 64), or a file the app itself can read.
     private static func reference(_ key: String, _ arguments: [String: Any], app: AppModel) async throws -> String? {
-        if let encoded = string(arguments, "\(key)_data") {
+        try await picture(arguments[key], data: string(arguments, "\(key)_data"), key: key, app: app)
+    }
+
+    /// The pictures after the first, in order: each as `reference` takes it, the ones the helper read in an
+    /// object of their own (`{"data": …}`) in the path's place.
+    private static func moreReferences(_ given: Any, for model: ModelDescriptor, after first: String?, app: AppModel) async throws -> [String] {
+        let key = "more_reference_images"
+        guard let list = given as? [Any] else { throw MCPToolError("\(key) must be an array of pictures, each given as reference_image.") }
+        guard !list.isEmpty else { return [] }
+        let most = model.family.maxReferenceImages - 1
+        guard most > 0 else {
+            throw MCPToolError("\(model.shortName) reads \(model.family.takesReferenceImage ? "one picture, reference_image" : "no reference image"): leave out \(key), or pick a model that lists it in list_models.")
+        }
+        guard list.count <= most else { throw MCPToolError("\(model.shortName) reads up to \(most) pictures in \(key), after reference_image, not \(list.count).") }
+        guard first != nil else { throw MCPToolError("Give the first picture as reference_image: \(key) come after it.") }
+        var names: [String] = []
+        for (index, value) in list.enumerated() {
+            let name = "\(key), picture \(index + 1)"
+            guard let picture = try await picture(value, data: (value as? [String: Any])?["data"] as? String, key: name, app: app) else {
+                throw MCPToolError("\(name): give the number or job_id of a result, or the path of an image file.")
+            }
+            names.append(picture)
+        }
+        return names
+    }
+
+    private static func picture(_ given: Any?, data encoded: String?, key: String, app: AppModel) async throws -> String? {
+        if let encoded, !encoded.isEmpty {
             guard let data = Data(base64Encoded: encoded) else { throw MCPToolError("\(key) could not be read.") }
             do { return try HistoryStore.importReference(data: data) } catch {
                 throw MCPToolError("\(key) is not a picture Turbo MLX can read.")
             }
         }
-        guard let value = reference(arguments[key]) else { return nil }
+        guard let value = reference(given) else { return nil }
         guard case .path(let path) = value else {
             let item = try result(value, app: app)
             guard item.kind == .image || item.kind == .video else {
@@ -601,6 +638,7 @@ enum MCPTools {
         if let strength = request.strength { inputs["strength"] = strength }
         // The pictures themselves stay in the app's folder: the agent asks the user for them.
         if request.referenceImage != nil { inputs["had_reference_image"] = true }
+        if let more = request.moreReferenceImages, !more.isEmpty { inputs["had_more_reference_images"] = more.count }
         if request.lastFrameImage != nil { inputs["had_last_frame_image"] = true }
         return inputs
     }

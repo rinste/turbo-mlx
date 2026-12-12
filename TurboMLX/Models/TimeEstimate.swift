@@ -106,10 +106,8 @@ enum TimeEstimate {
                 // pass too, FLUX 3 a single picture whole and several as Klein does, and Qwen-Image
                 // Edit each picture's, encoded at about the image's size.
                 let referenceTokens = switch model.family {
-                case .flux2Klein: Double(references.map { TimeEstimate.referenceTokens($0) }.reduce(0, +))
-                case .flux3Klein where references.count > 1: Double(references.map { TimeEstimate.referenceTokens($0) }.reduce(0, +))
-                case .flux3Klein: Double(TimeEstimate.flux3ReferenceTokens(references.first))
-                case .qwenImageEdit: pixels / 256 * Double(max(references.count, 1))
+                case .flux2Klein, .flux3Klein, .qwenImageEdit:
+                    TimeEstimate.tokens(of: references, family: model.family, imagePixels: pixels)
                 default: 0.0
                 }
                 stepUnits = Array(repeating: (cfg ? 2 : 1) * Self.attended(pixels / 256 + referenceTokens) / 1000, count: max(steps, 0))
@@ -268,6 +266,17 @@ enum TimeEstimate {
         let perCore = [1: 1.0, 2: 1.15, 3: 1.3, 4: 1.5][generation] ?? 2.0
         return 1 / (size * perCore)
     }()
+
+    /// The tokens `references` add to each pass of a family that reads several, for an image of `imagePixels`.
+    static func tokens(of references: [String], family: ModelFamily, imagePixels: Double) -> Double {
+        switch family {
+        case .flux3Klein where references.count == 1: Double(flux3ReferenceTokens(references[0]))
+        case .flux2Klein, .flux3Klein: Double(references.map { referenceTokens($0) }.reduce(0, +))
+        // Each at about the image's size; it always has one.
+        case .qwenImageEdit: imagePixels / 256 * Double(max(references.count, 1))
+        default: 0
+        }
+    }
 
     /// The tokens a reference image adds to each of FLUX.2 Klein's passes, as the engine encodes it
     /// (`KleinReference`): in its own proportions at most about a megapixel, sides cut to multiples of

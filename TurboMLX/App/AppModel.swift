@@ -608,8 +608,15 @@ final class AppModel {
         let frames = model.family.media == .video ? settings.videoFrames
             : model.family.isSong ? Int(settings.songSeconds * 25)
             : model.family.media == .audio ? Int(settings.soundSeconds * 50) : nil
-        guard let peak = MemoryEstimate.peak(model: model, size: size, frames: frames, lowMemory: settings.lowMemory)
-        else { return nil }
+        // Qwen-Image Edit's figures were measured with a picture: only those after it are counted.
+        let given = settings.referenceImages(for: model.family)
+        let counted = model.family == .qwenImageEdit ? Array(given.dropFirst()) : given
+        let references = counted.isEmpty ? 0
+            : TimeEstimate.tokens(of: counted, family: model.family, imagePixels: Double(size.width * size.height)) * 256 / 1_000_000
+        func estimate(lowMemory: Bool, references: Double) -> Double? {
+            MemoryEstimate.peak(model: model, size: size, frames: frames, references: references, lowMemory: lowMemory)
+        }
+        guard let peak = estimate(lowMemory: settings.lowMemory, references: references) else { return nil }
         // The LoRAs' matrices stay in memory beside the model's, each as large as its file.
         let loras = loraGigabytes(for: model, with: settings)
         let needed = peak + loras
@@ -620,11 +627,13 @@ final class AppModel {
         let remedy = if MemoryEstimate.smallestPeak(model: model) != nil, !fitsAtAll(model) {
             models.contains(where: fitsAtAll) ? "choose another model" : "the models need a Mac with more memory"
         } else if !settings.lowMemory,
-                  let saving = MemoryEstimate.peak(model: model, size: size, frames: frames, lowMemory: true),
+                  let saving = estimate(lowMemory: true, references: references),
                   saving + loras <= MemoryEstimate.available() {
             "turn on Save memory"
         } else if loras > 0, peak <= MemoryEstimate.available() {
             settings.loras(for: model.family).count > 1 ? "use fewer LoRAs" : "generate without the LoRA"
+        } else if counted.count > 1, let fewer = estimate(lowMemory: settings.lowMemory, references: 0), fewer + loras <= MemoryEstimate.available() {
+            "use fewer reference images"
         } else if model.family.isUpscaler {
             "choose a smaller scale"
         } else if model.family.media == .video {

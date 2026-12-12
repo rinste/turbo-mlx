@@ -5,7 +5,7 @@
 //
 // It runs as the agent's own tool, without the app's sandbox, so it does for the app what the
 // sandbox keeps the app from doing: it reads the pictures an agent names by their path
-// (reference_image, last_frame_image), and copies a finished result where the agent asked
+// (reference_image, more_reference_images, last_frame_image), and copies a finished result where the agent asked
 // (save_to). While the app is closed it answers the handshake and the list of tools from what the
 // app left in mcp-tools.json, and a tool called opens the app in the background.
 //
@@ -182,7 +182,18 @@ final class Bridge: @unchecked Sendable {
         var saveTo: URL?
         if tool == "generate" {
             do {
-                for key in ["reference_image", "last_frame_image"] { try inline(key, in: &arguments) }
+                var room = Self.largestPictures
+                for key in ["reference_image", "last_frame_image"] {
+                    guard let data = try picture(arguments[key], key: key, room: &room) else { continue }
+                    arguments.removeValue(forKey: key)
+                    arguments["\(key)_data"] = data
+                }
+                // The further pictures keep their order: each one read takes its path's place in the list.
+                if let more = arguments["more_reference_images"] as? [Any] {
+                    arguments["more_reference_images"] = try more.enumerated().map { index, value -> Any in
+                        try picture(value, key: "more_reference_images, picture \(index + 1)", room: &room).map { ["data": $0] } ?? value
+                    }
+                }
             } catch {
                 return toolError(id, "\(error)")
             }
@@ -250,11 +261,14 @@ final class Bridge: @unchecked Sendable {
             : URL(fileURLWithPath: expanded, relativeTo: workingDirectory).absoluteURL.standardizedFileURL
     }
 
-    /// A picture given by its path goes to the app as its bytes (`<key>_data`): the app's sandbox
-    /// could not read it. A job_id, or a result's number ("3", "#3"), is left for the app.
-    private func inline(_ key: String, in arguments: inout JSON) throws {
-        guard let value = arguments[key] as? String, !value.isEmpty, UUID(uuidString: value) == nil,
-              value.range(of: "^\\s*#?[0-9]+\\s*$", options: .regularExpression) == nil else { return }
+    /// The most the pictures of one request may weigh together, as the app takes it (`MCPServer.largestRequest`).
+    private static let largestPictures = 100 << 20
+
+    /// A picture given by its path goes to the app as its bytes, in base 64: the app's sandbox
+    /// could not read it. Nil for a job_id, or a result's number ("3", "#3"), which are left for the app.
+    private func picture(_ given: Any?, key: String, room: inout Int) throws -> String? {
+        guard let value = given as? String, !value.isEmpty, UUID(uuidString: value) == nil,
+              value.range(of: "^\\s*#?[0-9]+\\s*$", options: .regularExpression) == nil else { return nil }
         let url = resolve(value)
         // A clip stands for its first frame, which only a clip of the app's own gives (by its job_id).
         guard !["mp4", "mov", "m4v"].contains(url.pathExtension.lowercased()) else {
@@ -264,12 +278,15 @@ final class Bridge: @unchecked Sendable {
             throw Problem(description: "\(key): there is no file at \(url.path).")
         }
         guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber,
-              size.intValue <= 100 << 20 else {
+              size.intValue <= Self.largestPictures else {
             throw Problem(description: "\(key): \(url.lastPathComponent) is larger than 100 MB.")
         }
+        guard size.intValue <= room else {
+            throw Problem(description: "\(key): the pictures are larger than 100 MB together.")
+        }
+        room -= size.intValue
         guard let data = try? Data(contentsOf: url) else { throw Problem(description: "\(key): \(url.path) could not be read.") }
-        arguments.removeValue(forKey: key)
-        arguments["\(key)_data"] = data.base64EncodedString()
+        return data.base64EncodedString()
     }
 
     /// The file the nth of `count` results goes to: inside a folder under the app's name, or the

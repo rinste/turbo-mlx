@@ -32,14 +32,14 @@ final class PromptWriter {
         guard !isWriting, let target = app.selectedModel, !app.settings.trimmedPrompt.isEmpty else { return }
         let idea = app.settings.trimmedPrompt
         let before = app.settings.blocks
-        let reference = target.family.takesReferenceImage ? app.settings.referenceImage : nil
+        let references = app.settings.referenceImages(for: target.family)
         isWriting = true
         writing = nil
         latest = ""
         task = Task {
             var failure: String?
             do {
-                latest = try await request(idea: idea, for: target, reference: reference) { [weak self] partial in
+                latest = try await request(idea: idea, for: target, references: references) { [weak self] partial in
                     self?.show(partial, in: app, replacing: before)
                 }
             } catch is CancellationError {
@@ -89,7 +89,7 @@ final class PromptWriter {
 
     // MARK: The request
 
-    private func request(idea: String, for target: ModelDescriptor, reference: String?,
+    private func request(idea: String, for target: ModelDescriptor, references: [String],
                          onDelta: @escaping @MainActor (String) -> Void) async throws -> String {
         let apps = LocalAppCatalog.shared
         let app = LocalApp.lmStudio
@@ -99,16 +99,16 @@ final class PromptWriter {
         guard let model = writer else {
             throw DrawThingsRefusal(message: "LM Studio has no language model. Download one in LM Studio, then try again.")
         }
-        // The reference picture, for a model that reads pictures.
-        let picture = model.vision == true ? reference.flatMap { Self.dataURL(HistoryStore.referenceURL($0)) } : nil
+        // The reference pictures, in their order, for a model that reads pictures.
+        let pictures = model.vision == true ? references.compactMap { Self.dataURL(HistoryStore.referenceURL($0)) } : []
         return try await ChatStream.send(to: base, token: apps.secret(of: app), model: model.key,
-                                         system: Self.instruction(for: target, withPicture: picture != nil), user: idea,
-                                         picture: picture, onDelta: onDelta)
+                                         system: Self.instruction(for: target, pictures: pictures.count), user: idea,
+                                         pictures: pictures, onDelta: onDelta)
     }
 
     /// What the language model is told: what the prompt is for, how such a prompt is written, and to
     /// answer with the prompt alone.
-    static func instruction(for target: ModelDescriptor, withPicture: Bool) -> String {
+    static func instruction(for target: ModelDescriptor, pictures: Int) -> String {
         let family = target.family
         let name = family == .drawThings ? target.name : family.displayName
         let what: String
@@ -133,7 +133,9 @@ final class PromptWriter {
             words = 120
         }
         var text = "You write prompts for \(name), an AI model that makes \(what). The user gives an idea, perhaps a few words, perhaps a draft; write the prompt the model should get for it. \(how) Keep everything the user asked for and invent nothing that contradicts it; if the user’s text is already a detailed prompt, improve it without changing its meaning."
-        if withPicture {
+        if pictures > 1 {
+            text += " The \(pictures) attached pictures are those the model starts from, in their order: call them “the first picture”, “the second picture” and so on, and write what to take from each, what to change and what stays as it is."
+        } else if pictures == 1 {
             text += " The attached picture is the one the model starts from: when the user asks to change it, write what to change and say what stays as it is."
         }
         text += " Write the prompt in English, whatever language the user writes in, except for words meant to appear in the picture or to be sung. At most about \(words) words. Respond with only the prompt: no preamble, heading, explanation, list, quotation marks around it, label or Markdown."
@@ -161,11 +163,12 @@ nonisolated enum ChatStream {
     /// The reply to `user`, `onDelta` getting the text so far at each piece of the `data:` stream.
     /// What a model thinks before it answers (`<think>…</think>`) is left out. A server that answers
     /// whole instead is read whole.
-    static func send(to base: URL, token: String?, model: String, system: String, user: String, picture: String?,
+    static func send(to base: URL, token: String?, model: String, system: String, user: String, pictures: [String],
                      onDelta: @escaping @MainActor (String) -> Void) async throws -> String {
         var content: Any = user
-        if let picture {
-            content = [["type": "text", "text": user], ["type": "image_url", "image_url": ["url": picture]]]
+        if !pictures.isEmpty {
+            content = [["type": "text", "text": user] as [String: Any]]
+                + pictures.map { ["type": "image_url", "image_url": ["url": $0]] as [String: Any] }
         }
         let body: [String: Any] = [
             "model": model, "stream": true,

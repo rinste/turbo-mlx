@@ -81,7 +81,7 @@ models want more, see the table) and room on the disk for the models you pick.
 - **LM Studio writes the prompt.** With [LM Studio](https://lmstudio.ai) and its server running,
   *Write*, next to *Prompt*, turns what the blocks say, in any language, into a full English
   prompt for the model chosen, word by word; ⌘Z brings your blocks back. Its menu picks which
-  of LM Studio's models writes; one that sees pictures also looks at the reference image.
+  of LM Studio's models writes; one that sees pictures also looks at the reference images.
 - **Draw Things makes the image.** With the API Server of [Draw Things](https://drawthings.ai)
   on, it appears in the model picker: the prompt, the size, the seed, the reference image (with
   a *Strength*) and, when set, the steps go from here, the model and its other settings are
@@ -155,8 +155,8 @@ agents* shows the command to give any other MCP client. The assistant then has f
   has for the model: the prompt, in blocks if it likes, the format or the exact size, steps,
   guidance, seed, count, the clip's mode, duration and frame rate, lyrics, up to three of your
   LoRAs (those `list_models` lists for the model, with their trigger words) and so on. A
-  reference picture can be a file on the Mac or an earlier result; `save_to` copies the result to
-  a file or folder of the assistant's choosing.
+  reference picture (or several, for the models that read them) can be a file on the Mac or an
+  earlier result; `save_to` copies the result to a file or folder of the assistant's choosing.
 - `get_job`, `cancel_job`, `list_history`: follow a generation (with a small preview of the
   picture), stop it, look back at earlier ones and read all they were made with.
 

@@ -15,15 +15,24 @@ nonisolated enum MemoryEstimate {
         var base: Double
         var perMegapixel: Double
 
-        func gigabytes(_ megapixels: Double) -> Double { max(floor, base + perMegapixel * megapixels) }
+        /// The reference images' tokens go through every pass beside the image's: they weigh on the
+        /// transformer's phase, the floor, not on the decoding the line follows.
+        func gigabytes(_ megapixels: Double, references: Double) -> Double {
+            max(floor + MemoryEstimate.perReferenceMegapixel * references, base + perMegapixel * megapixels)
+        }
     }
+
+    /// GB a megapixel of reference images adds to a pass: measured at the models' widths (12 December 2026),
+    /// 0.65 for FLUX 3 Klein up to ten pictures of a megapixel, 0.58 for FLUX.2 Klein 4B up to four.
+    private static let perReferenceMegapixel = 0.65
 
     /// This Mac's memory, in GB.
     static let installedGigabytes = Double(ProcessInfo.processInfo.physicalMemory) / Double(1 << 30)
 
     /// Gigabytes the engine should peak at for this request on a Mac with `memory` GB, nil when the
-    /// model is not measured.
-    static func peak(model: ModelDescriptor, size: PixelSize, frames: Int?, lowMemory: Bool, memory: Double = installedGigabytes) -> Double? {
+    /// model is not measured. `references`: the megapixels of the reference images, as the model reads them.
+    static func peak(model: ModelDescriptor, size: PixelSize, frames: Int?, references: Double = 0, lowMemory: Bool,
+                     memory: Double = installedGigabytes) -> Double? {
         if model.family.isLTX, model.isBuiltIn {
             return clipPeak(model: model, size: size, frames: frames ?? 121, lowMemory: lowMemory, memory: memory)
         }
@@ -33,7 +42,7 @@ nonisolated enum MemoryEstimate {
         if model.family == .mossSoundEffect {
             return soundPeak(frames: frames ?? 1500, lowMemory: lowMemory)
         }
-        return peaks(model.id, lowMemory: lowMemory)?.gigabytes(size.megapixels)
+        return peaks(model.id, lowMemory: lowMemory)?.gigabytes(size.megapixels, references: references)
     }
 
     /// What a generation may take on a Mac with `memory` GB: all of it but what macOS and the app keep.
