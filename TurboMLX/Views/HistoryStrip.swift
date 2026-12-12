@@ -324,6 +324,28 @@ private struct NumberBadge: View {
     }
 }
 
+/// An item's star, beside its number: a click makes it a favorite, yellow from then on, or takes it
+/// off.
+private struct FavoriteButton: View {
+    @Environment(AppModel.self) private var app
+    let item: HistoryItem
+
+    var body: some View {
+        Button { app.toggleFavorite(item) } label: {
+            Image(systemName: item.isFavorite ? "star.fill" : "star")
+                .font(.caption)
+                .foregroundStyle(item.isFavorite ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.secondary))
+                // Room around it, easier to click.
+                .padding(4)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .frame(height: 15)
+        .help(item.isFavorite ? "Remove the \(item.noun) from your favorites (⌘D)" : "Add the \(item.noun) to your favorites (⌘D)")
+        .accessibilityLabel(item.isFavorite ? "Remove from Favorites" : "Add to Favorites")
+    }
+}
+
 private func thumbnailWidth(for size: PixelSize, height: CGFloat) -> CGFloat {
     // A 3D object has no size: its still is square.
     guard size.width > 0, size.height > 0 else { return height }
@@ -365,9 +387,7 @@ private struct HistoryThumbnail: View {
                 }
             HStack(spacing: 1) {
                 if let number { NumberBadge(number: number, isSelected: isSelected) }
-                FavoriteButton(item: item, margin: 4)
-                    .font(.caption)
-                    .frame(height: 15)
+                FavoriteButton(item: item)
             }
             .frame(height: NumberBadge.space, alignment: .bottom)
         }

@@ -105,6 +105,21 @@ struct OutputPanel: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             let item = app.displayedItem
+            let isFavorite = item?.isFavorite == true
+            Button {
+                if let item { app.toggleFavorite(item) }
+            } label: {
+                Label {
+                    Text(isFavorite ? "Remove from Favorites" : "Add to Favorites")
+                } icon: {
+                    Image(systemName: isFavorite ? "star.fill" : "star")
+                        .foregroundStyle(isFavorite ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.primary))
+                }
+            }
+            .help(isFavorite ? "Remove the \(item?.noun ?? MediaKind.image.noun) from your favorites (⌘D)"
+                  : "Add the \(item?.noun ?? MediaKind.image.noun) to your favorites (⌘D)")
+            .disabled(item == nil)
+
             Button {
                 if let item { NSPasteboard.general.copyItem(item, at: app.url(for: item)) }
             } label: {
@@ -384,18 +399,7 @@ private struct ItemInfoBar: View {
     /// The prompt's scroll bar goes in the bar's margin instead of over the text.
     private static let scrollBarMargin: CGFloat = 12
 
-    /// The star on the right, level with the prompt's first line, past the prompt's scroll bar.
     var body: some View {
-        HStack(alignment: .top, spacing: Self.scrollBarMargin + 4) {
-            details
-            FavoriteButton(item: item)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.background)
-    }
-
-    private var details: some View {
         VStack(alignment: .leading, spacing: 8) {
             HeightLimit(maxHeight: Self.promptHeight) {
                 ScrollView {
@@ -483,6 +487,9 @@ private struct ItemInfoBar: View {
                 }
             }
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.background)
     }
 
     /// "Generation time" plus, when the engine reported them, the seconds of each phase.
