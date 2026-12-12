@@ -388,13 +388,7 @@ private struct ItemInfoBar: View {
     var body: some View {
         HStack(alignment: .top, spacing: Self.scrollBarMargin + 4) {
             details
-            Button { app.toggleFavorite(item) } label: {
-                Image(systemName: item.isFavorite ? "star.fill" : "star")
-                    .foregroundStyle(item.isFavorite ? AnyShapeStyle(Color.active) : AnyShapeStyle(.secondary))
-            }
-            .buttonStyle(.borderless)
-            .help(item.isFavorite ? "Remove the \(item.noun) from your favorites (⌘D)" : "Add the \(item.noun) to your favorites (⌘D)")
-            .accessibilityLabel(item.isFavorite ? "Remove from Favorites" : "Add to Favorites")
+            FavoriteButton(item: item)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
