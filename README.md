@@ -74,6 +74,9 @@ models want more, see the table) and room on the disk for the models you pick.
   runs the full model with guidance and a *Negative Prompt* (30 steps of four passes each, about
   ten times longer), often truer to the prompt and with fewer flaws. Quality downloads the full
   model's transformer the first time (11 GB for the 4-bit models, 21 GB for the 8-bit one).
+  *Resolution* also has *1080p*, *1440p* and *4K*, **experimental**: far larger than the sizes LTX
+  was made for, so very slow (a second at 1080p takes about four minutes on an M1 Max with 64 GB;
+  the larger ones have not been tried), and *Custom size*, for a width and height of your own.
 - **Upscaling.** With the SeedVR2 upscaler there is no prompt: pick the picture, the scale and,
   for a noisy or over-sharpened picture, some *Softness*. *Upscale…*, in the menu of any image,
   sets it up for you.

@@ -63,7 +63,7 @@ enum MCPTools {
                     ] as [String: Any],
                     "negative_prompt": ["type": "string", "description": "What the picture should not have, for the models that take it, with guidance above 1."],
                     "aspect_ratio": ["type": "string", "enum": aspects, "description": "The shape of an image or a clip, at the resolution. Left out with width and height too, reference_image's shape when there is one, else a square."],
-                    "resolution": ["type": "integer", "description": "How large an image or a clip is: the side of the square with as many pixels. The app offers \(GenerationSettings.resolutions.map(String.init).joined(separator: ", ")) for images, \(GenerationSettings.videoResolutions.map(String.init).joined(separator: ", ")) for clips. The model's usual one if left out."],
+                    "resolution": ["type": "integer", "description": "How large an image or a clip is: the side of the square with as many pixels. The app offers \(GenerationSettings.resolutions.map(String.init).joined(separator: ", ")) for images, \(GenerationSettings.videoResolutions.map(String.init).joined(separator: ", ")) for clips; also, for clips, \(GenerationSettings.hdVideoResolutions.map(String.init).joined(separator: ", ")), the short side then, experimental and very slow (a second takes minutes at 1080, far longer above): only when the user asks for them, with a duration of 1 or 2. The model's usual one if left out."],
                     "width": ["type": "integer", "description": "Instead of aspect_ratio and resolution, the exact size in pixels, 256 to 2048, rounded to what the model takes. One side alone makes a square."],
                     "height": ["type": "integer", "description": "Pixels, as width."],
                     "mode": ["type": "string", "enum": ["fast", "quality"], "description": "LTX clips: fast, the distilled model, or quality, the full one, with guidance and a negative prompt, about ten times slower. fast if left out."],
@@ -345,7 +345,7 @@ enum MCPTools {
         if let aspect { settings.aspect = aspect }
         if let resolution = integer(arguments, "resolution") {
             settings.resolution = min(max(resolution, 256), 2048)
-            settings.videoResolution = min(max(resolution, 256), 1024)
+            settings.videoResolution = GenerationSettings.hdVideoResolutions.contains(resolution) ? resolution : min(max(resolution, 256), 1024)
         }
         let width = integer(arguments, "width"), height = integer(arguments, "height")
         if let side = width ?? height {

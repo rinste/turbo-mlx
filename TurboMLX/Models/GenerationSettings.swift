@@ -13,7 +13,8 @@ nonisolated struct PixelSize: Hashable, Codable, Sendable {
         max(256, min(4096, Int((value / Double(multiple)).rounded()) * multiple))
     }
 
-    /// LTX generates on a 64-pixel grid. Pad before generation so the export can be cropped to size.
+    /// A clip of this size as LTX makes it, sides rounded up to multiples of 64; the engine cuts the
+    /// frames back to this size, at their middle, before writing them.
     var ltxRenderSize: PixelSize {
         PixelSize(width: ((width + 63) / 64) * 64, height: ((height + 63) / 64) * 64)
     }
@@ -106,6 +107,8 @@ nonisolated struct GenerationSettings: Codable, Equatable, Sendable {
     static let resolutions = [512, 768, 1024, 1536, 2048]
     /// Video: 640 gives 768 × 512 at 3:2 and 768 gives 1024 × 576 at 16:9, the sizes LTX-2 is at ease with.
     static let videoResolutions = [512, 640, 768]
+    /// Video, experimental: the short side, in pixels, as 1080p, 1440p and 4K are named. Far above
+    /// the sizes LTX-2 was made for, so slow, and not always as good.
     static let hdVideoResolutions = [1080, 1440, 2160]
     static let videoDurations = 1.0...10.0
     static let videoFrameRates = [24, 25, 30]
@@ -193,7 +196,12 @@ nonisolated struct GenerationSettings: Codable, Equatable, Sendable {
             : aspect.size(base: resolution)
     }
 
-    /// The clip's exported size. The HD presets specify the short side in pixels.
+    /// Whether the clip is larger than the sizes LTX-2 is at ease with: an HD preset, or a custom
+    /// size of more than a megapixel.
+    var isExperimentalVideo: Bool { videoSize.ltxRenderSize.megapixels > 1.1 }
+
+    /// The clip's size: sides multiples of 64, but for the HD presets and a custom size, which may
+    /// have any even sides (`PixelSize.ltxRenderSize`).
     var videoSize: PixelSize {
         if usesCustomSize {
             return PixelSize(width: PixelSize.snapped(Double(customWidth), multiple: 2),

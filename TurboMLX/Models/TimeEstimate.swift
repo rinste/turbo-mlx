@@ -64,7 +64,9 @@ enum TimeEstimate {
 
         init(model: ModelDescriptor, size: PixelSize, steps: Int, guidance: Double, frames: Int?, references: [String],
              lastFrame: Bool = false, quality: Bool = false, gaussians: Int? = nil, songSeconds: Double? = nil) {
-            let pixels = Double(size.width * size.height)
+            // A clip is made at sides of 64, larger than what is kept of it.
+            let made = model.family.media == .video ? size.ltxRenderSize : size
+            let pixels = Double(made.width * made.height)
             cfg = model.supportsGuidance && guidance > 1
             if model.family.media == .audio, !model.family.isSong {
                 // A sound effect: every step runs the DiT over the whole 30 s of latents (twice with guidance); the decode

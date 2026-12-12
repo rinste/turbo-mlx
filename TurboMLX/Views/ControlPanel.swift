@@ -2086,6 +2086,7 @@ private struct ClipSection: View {
                 .pickerStyle(.segmented)
                 Text(settings.videoQuality
                      ? "The full model, with guidance and a negative prompt: 30 steps of four passes each. Often truer to the prompt, with fewer flaws, but about ten times slower."
+                     : settings.isExperimentalVideo ? "The distilled model: 8 steps."
                      : "The distilled model: 8 steps, a few minutes for 5 seconds.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -2120,7 +2121,8 @@ private struct ClipSection: View {
             }
             .pickerStyle(.segmented)
             // Beyond about five seconds at 24 fps and the default resolution (768 × 512 or 832 × 512).
-            if settings.videoSize.megapixels * Double(settings.videoFrames) > 55 {
+            // The large sizes have their own warning, under Resolution.
+            if settings.videoSize.megapixels * Double(settings.videoFrames) > 55, !settings.isExperimentalVideo {
                 Label("Longer and larger clips take much more time and memory.", systemImage: "tortoise")
                     .font(.caption)
                     .foregroundStyle(.orange)
@@ -2165,7 +2167,9 @@ private struct QualityFilesRow: View {
 
 // MARK: - Format
 
-/// Aspect ratio and resolution. Video also offers a custom size here.
+/// The aspect ratio, then the resolution it is drawn at: an image's, with a custom size under
+/// Advanced in place of both; a clip's, with the large ones, experimental, and the custom size in
+/// the same menu.
 private struct FormatSection: View {
     @Binding var settings: GenerationSettings
     let family: ModelFamily
@@ -2215,13 +2219,23 @@ private struct FormatSection: View {
                     ForEach(GenerationSettings.videoResolutions, id: \.self) { resolution in
                         Text(verbatim: "\(resolution)").tag(Optional(resolution))
                     }
-                    ForEach(GenerationSettings.hdVideoResolutions, id: \.self) { resolution in
-                        Text(resolution == 2160 ? "4K" : "\(resolution)p").tag(Optional(resolution))
+                    Section("Experimental") {
+                        ForEach(GenerationSettings.hdVideoResolutions, id: \.self) { resolution in
+                            Text(verbatim: resolution == 2160 ? "4K" : "\(resolution)p").tag(Optional(resolution))
+                        }
                     }
+                    Divider()
                     Text("Custom size").tag(nil as Int?)
                 }
                 .pickerStyle(.menu)
                 SizeRows(settings: $settings, family: family)
+                if settings.isExperimentalVideo {
+                    Label("Experimental: far larger than the sizes LTX was made for. Each clip takes very long, and a long one may not finish. Start from 1 second.",
+                          systemImage: "flask")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             } else {
                 Picker("Resolution", selection: $settings.resolution) {
                     ForEach(GenerationSettings.resolutions, id: \.self) { resolution in
@@ -2582,7 +2596,8 @@ private struct StepsRow: View {
     }
 }
 
-/// The exported size, with editable dimensions when Custom size is selected.
+/// The size the settings make, with a width and height of its own in place of the format's aspect
+/// ratio and resolution: an image's sides are rounded to the family's multiple, a clip's to 2.
 private struct SizeRows: View {
     @Binding var settings: GenerationSettings
     let family: ModelFamily
