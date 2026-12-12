@@ -324,22 +324,24 @@ private struct NumberBadge: View {
     }
 }
 
-/// An item's star, beside its number: a click makes it a favorite, yellow from then on, or takes it
-/// off.
+/// An item's star, on the left of its number: a click makes it a favorite, yellow from then on, or
+/// takes it off. Under the pointer it fills, faintly, to show that it can be clicked.
 private struct FavoriteButton: View {
     @Environment(AppModel.self) private var app
     let item: HistoryItem
+    @State private var isHovered = false
 
     var body: some View {
         Button { app.toggleFavorite(item) } label: {
-            Image(systemName: item.isFavorite ? "star.fill" : "star")
+            Image(systemName: item.isFavorite || isHovered ? "star.fill" : "star")
                 .font(.caption)
-                .foregroundStyle(item.isFavorite ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.secondary))
+                .foregroundStyle(item.isFavorite ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.secondary.opacity(isHovered ? 0.7 : 1)))
                 // Room around it, easier to click.
                 .padding(4)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
+        .onHover { isHovered = $0 }
         .frame(height: 15)
         .help(item.isFavorite ? "Remove the \(item.noun) from your favorites (⌘D)" : "Add the \(item.noun) to your favorites (⌘D)")
         .accessibilityLabel(item.isFavorite ? "Remove from Favorites" : "Add to Favorites")
@@ -386,8 +388,8 @@ private struct HistoryThumbnail: View {
                         .strokeBorder(isSelected ? Color.active : Color.primary.opacity(0.1), lineWidth: isSelected ? 3 : 1)
                 }
             HStack(spacing: 1) {
-                if let number { NumberBadge(number: number, isSelected: isSelected) }
                 FavoriteButton(item: item)
+                if let number { NumberBadge(number: number, isSelected: isSelected) }
             }
             .frame(height: NumberBadge.space, alignment: .bottom)
         }
