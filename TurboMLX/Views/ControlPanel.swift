@@ -1821,6 +1821,7 @@ private struct ReferenceSlot: View {
                     // row stays as narrow as the column.
                     if name != nil {
                         Button("Remove", role: .destructive) {
+                            failure = nil
                             withAnimation(.snappy) { name = nil }
                         }
                     } else {
@@ -1977,18 +1978,27 @@ private struct ReferenceSlot: View {
 
 private extension NSPasteboard {
     /// A file copied in Finder that can be a reference: an image, or a clip for its first frame,
-    /// judged by its name's extension without opening it.
+    /// judged by its name's extension without opening it. One deleted since does not count.
     var pictureFile: URL? {
-        let urls = readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        return urls.first { url in
+        fileURLs.first { url in
             UTType(filenameExtension: url.pathExtension).map { $0.conforms(to: .image) || $0.conforms(to: .movie) } == true
+                && FileManager.default.fileExists(atPath: url.path)
         }
     }
 
+    private var fileURLs: [URL] {
+        readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    }
+
     /// The type of an image copied in an app (a screenshot, a picture in a browser). Finder puts a
-    /// copied file's icon here too, as an image: with a file, only the file counts.
+    /// copied file's icon here too, as an image: with a file, only the file counts, unless it is an
+    /// image of the history deleted since it was copied, whose PNG is still here.
     var pictureType: PasteboardType? {
-        guard !canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) else { return nil }
+        let files = fileURLs
+        guard files.isEmpty else {
+            let isGone = files.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) }
+            return isGone ? types?.first { $0 == .png } : nil
+        }
         return types?.first { UTType($0.rawValue)?.conforms(to: .image) == true }
     }
 

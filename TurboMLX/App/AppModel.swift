@@ -139,11 +139,13 @@ final class AppModel {
     /// The settings and model the "+" brings back, as last changed there (saved across launches).
     @ObservationIgnored private var draft: (settings: GenerationSettings, modelID: String)?
 
-    private func storeDraft() {
-        draft = (settings, selectedModelID)
+    private func storeDraft() { storeDraft(settings, modelID: selectedModelID) }
+
+    private func storeDraft(_ settings: GenerationSettings, modelID: String) {
+        draft = (settings, modelID)
         let defaults = UserDefaults.standard
         if let data = try? JSONEncoder().encode(settings) { defaults.set(data, forKey: Keys.draftSettings) }
-        defaults.set(selectedModelID, forKey: Keys.draftModel)
+        defaults.set(modelID, forKey: Keys.draftModel)
     }
 
     /// Model path the worker was asked to load ahead of time, so the request is not repeated.
@@ -1268,7 +1270,7 @@ final class AppModel {
         var initial = Self.initialSettings(for: model)
         initial.blocks = [PromptBlock(name: "")]
         replaceControls(with: initial, modelID: model?.id ?? selectedModelID, viewer: .draft,
-                        source: .draft, actionName: "Reset", undoManager: undoManager)
+                        source: .draft, overwritesDraft: true, actionName: "Reset", undoManager: undoManager)
     }
 
     /// Settings for a first launch: the model's steps and guidance, Save memory below 64 GB.
@@ -1287,10 +1289,12 @@ final class AppModel {
     /// Puts other settings and another model in the controls, and shows `newViewer`, so that ⌘Z
     /// brings back what they replaced and what was shown: a click in the history, the "+" or Reset
     /// does not lose a prompt being written. Without the view's undo manager (a menu command), the
-    /// main window's, which exists while the app is active.
+    /// main window's, which exists while the app is active. `overwritesDraft`: the settings take the
+    /// place of the draft while a history item's are in the controls (Describe Image, Upscale,
+    /// Reset), so ⌘Z puts back the draft behind the "+" too.
     private func replaceControls(
         with new: GenerationSettings, modelID: String, viewer newViewer: ViewerSelection? = nil,
-        source newSource: ControlsSource? = nil, actionName: String, undoManager: UndoManager?
+        source newSource: ControlsSource? = nil, overwritesDraft: Bool = false, actionName: String, undoManager: UndoManager?
     ) {
         let previous = (settings: settings, modelID: selectedModelID, viewer: viewer, source: controlsSource)
         var shown = newViewer ?? viewer
@@ -1301,11 +1305,14 @@ final class AppModel {
         let source = newSource ?? controlsSource
         guard new != previous.settings || modelID != previous.modelID || shown != previous.viewer || source != previous.source
         else { return }
+        let previousDraft = overwritesDraft && source == .draft && previous.source != .draft ? draft : nil
         if let undoManager = undoManager ?? NSApp.mainWindow?.undoManager {
             undoManager.registerUndo(withTarget: self) { model in
                 MainActor.assumeIsolated {
                     model.replaceControls(with: previous.settings, modelID: previous.modelID, viewer: previous.viewer,
-                                          source: previous.source, actionName: actionName, undoManager: undoManager)
+                                          source: previous.source, overwritesDraft: overwritesDraft, actionName: actionName,
+                                          undoManager: undoManager)
+                    if let previousDraft { model.storeDraft(previousDraft.settings, modelID: previousDraft.modelID) }
                 }
             }
             undoManager.setActionName(actionName)
@@ -1342,8 +1349,8 @@ final class AppModel {
             do {
                 var new = settings
                 new.referenceImage = try await HistoryStore.importReference(from: url)
-                replaceControls(with: new, modelID: model.id, viewer: .draft, source: .draft, actionName: "Upscale",
-                                undoManager: undoManager)
+                replaceControls(with: new, modelID: model.id, viewer: .draft, source: .draft, overwritesDraft: true,
+                                actionName: "Upscale", undoManager: undoManager)
             } catch {
                 alert = AppAlert(title: "Couldn’t use the image", message: error.localizedDescription)
             }
@@ -1466,8 +1473,8 @@ final class AppModel {
             describing = current
             var new = settings
             new.blocks = [block]
-            replaceControls(with: new, modelID: selectedModelID, viewer: .draft, source: .draft, actionName: "Describe Image",
-                            undoManager: describeUndoManager)
+            replaceControls(with: new, modelID: selectedModelID, viewer: .draft, source: .draft, overwritesDraft: true,
+                            actionName: "Describe Image", undoManager: describeUndoManager)
             return
         }
         guard controlsSource == .draft, let index = settings.blocks.firstIndex(where: { $0.id == block }) else {
