@@ -66,8 +66,9 @@ models want more, see the table) and room on the disk for the models you pick.
   menu of an image in the history (*Describe First Frame* for a clip) writes the prompt that would
   make that picture again: the subject, the setting, the composition, the light, the colors and the
   style, any text in it in quotes. It takes the prompt's place as it is written, in a second or two;
-  *Stop* ends it, and ⌘Z brings back the prompt you had. The first time, it downloads the model that
-  reads pictures, Qwen2.5-VL 7B (5.6 GB), once.
+  *Stop* ends it, and ⌘Z brings back the prompt you had. LM Studio writes it while its server runs
+  with a model that reads pictures; otherwise Turbo MLX does, downloading the model for it the first
+  time, Qwen2.5-VL 7B (5.6 GB). *Describe Image uses*, in Settings › Apps, picks one.
 - **Videos.** Choose the duration and the frame rate, or let LTX-2.5 pick the length the prompt
   describes. *Fast* runs the distilled model (8 steps, a few minutes for 5 seconds); *Quality*
   runs the full model with guidance and a *Negative Prompt* (30 steps of four passes each, about
@@ -127,11 +128,12 @@ models want more, see the table) and room on the disk for the models you pick.
   two). Waiting generations queue up after it. The number under each item stays its own, whatever
   the order and whatever is deleted: it is how to name it to an AI assistant (see *Agents*).
 - **Favorites and search.** Star the ones you want to find again, with the star next to their
-  number or the one at the top right, next to *Copy* (yellow on your favorites), from their menu or with ⌘D. The search field above the
-  strip, on the right, keeps the items whose prompt, negative prompt, lyrics, LoRA or model has
-  the words you type, or the one whose number you type, as *#3* (Escape clears it), and the star
-  beside it shows only your favorites. ← → then step through what is left, and what you generate
-  meanwhile shows there too. *Clear History* never takes your favorites.
+  number or the one at the top right, next to *Copy* (yellow on your favorites), from their menu
+  or with ⌘D. The search field above the strip, on the right, keeps the items whose prompt,
+  negative prompt, lyrics, LoRA or model has the words you type, or the one whose number you type,
+  as *#3* (Escape clears it), and the star beside it shows only your favorites. ← → then step
+  through what is left, and what you generate meanwhile shows there too. *Clear History* never
+  takes your favorites.
 - **Going back to an earlier one:** click it (or use ← →) to see it again. Its prompt, model and
   settings return to the left column, with a new seed, so you can make variations; ⌘Z restores
   what you had there before.

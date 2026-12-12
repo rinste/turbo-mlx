@@ -28,7 +28,7 @@ nonisolated enum LocalApp: String, CaseIterable, Identifiable, Sendable {
     /// What it does here, under its name in Settings › Apps.
     var detail: String {
         switch self {
-        case .lmStudio: "Writes the prompt from what the blocks say, with a language model of LM Studio’s: the wand next to Prompt."
+        case .lmStudio: "Writes the prompt from what the blocks say, with a language model of LM Studio’s: the wand next to Prompt. One that reads pictures does Describe Image too."
         case .drawThings: "Makes images with Draw Things’ models: choose one under Draw Things in the model picker."
         }
     }

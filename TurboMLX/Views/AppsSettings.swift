@@ -29,6 +29,7 @@ struct AppsSettings: View {
 
 private struct LocalAppSection: View {
     let app: LocalApp
+    @Environment(AppModel.self) private var model
     @State private var address = ""
     @State private var secret = ""
     @State private var failure: String?
@@ -105,6 +106,21 @@ private struct LocalAppSection: View {
                     .lineLimit(3)
                     .multilineTextAlignment(.trailing)
                     .foregroundStyle(.secondary)
+            }
+            let seeing = models.filter { $0.vision == true }
+            if !seeing.isEmpty {
+                Picker("Describe Image uses", selection: Binding(
+                    get: {
+                        let choice = model.describerChoice
+                        return choice == AppModel.builtInDescriber || seeing.contains { $0.key == choice } ? choice : nil
+                    },
+                    set: { model.describerChoice = $0 }
+                )) {
+                    Text("Automatic").tag(String?.none)
+                    ForEach(seeing) { Text($0.name).tag(String?.some($0.key)) }
+                    Text("\(ModelCatalog.describer.name), in Turbo MLX").tag(String?.some(AppModel.builtInDescriber))
+                }
+                .help("What writes a prompt from a picture. Automatic: LM Studio while its server runs, \(ModelCatalog.describer.name) in Turbo MLX otherwise.")
             }
         case .drawThings:
             LabeledContent("Models") {

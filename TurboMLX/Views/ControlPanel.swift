@@ -1336,7 +1336,10 @@ private struct DescriptionStatus: View {
     }
 
     private var state: String {
-        switch app.describing?.phase {
+        if let current = app.describing, current.byLMStudio {
+            return current.phase == "writing" ? "LM Studio is describing the picture…" : "LM Studio is looking at the picture…"
+        }
+        return switch app.describing?.phase {
         case nil: app.isBusy ? "The picture will be described once the current generation is done." : "Describing the picture…"
         case "loading": "Loading the describer…"
         case "encoding": "Looking at the picture…"

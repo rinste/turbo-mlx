@@ -163,9 +163,12 @@ final class AppModel {
     struct Description: Equatable {
         let id = UUID()
         let picture: URL
+        /// LM Studio writes it, not the engine.
+        var byLMStudio = false
         /// Sent to the engine (an engine that starts again has lost it).
         var sent = false
-        /// The engine's phase: nil while it finishes what it was doing, then "loading", "encoding", "writing".
+        /// The engine's phase: nil while it finishes what it was doing, then "loading", "encoding", "writing"
+        /// (LM Studio's: the last two).
         var phase: String?
         /// The prompt block the text goes into, once the first words have come.
         var block: PromptBlock.ID?
@@ -178,6 +181,26 @@ final class AppModel {
     var describerOffer: URL?
     /// The picture to describe once the describer's download has finished.
     private(set) var describeAfterDownload: URL?
+    /// LM Studio's description under way.
+    @ObservationIgnored private var describeTask: Task<Void, Never>?
+    /// What describes pictures, chosen in Settings → Apps: one of LM Studio's models that read them, by its key;
+    /// `builtInDescriber`; or nil, LM Studio while its server runs and the built-in one otherwise.
+    var describerChoice: String? = UserDefaults.standard.string(forKey: "describer") {
+        didSet { UserDefaults.standard.set(describerChoice, forKey: "describer") }
+    }
+    /// `describerChoice` for `ModelCatalog.describer`, which the engine runs.
+    static let builtInDescriber = "builtIn"
+
+    /// LM Studio's model that describes pictures, among those that read them: the one chosen, else the one that
+    /// writes the prompts, else one already in its memory, else its first. Nil when there is none, or when the
+    /// built-in describer is chosen.
+    var lmStudioDescriber: ServerTextModel? {
+        guard describerChoice != Self.builtInDescriber else { return nil }
+        let models = LocalAppCatalog.shared.textModels.filter { $0.vision == true }
+        return models.first { $0.key == describerChoice } ?? models.first { $0.key == promptWriter.modelKey }
+            ?? models.first { $0.loaded == true } ?? models.first
+    }
+
     /// The undo manager of the view that asked for the description, where ⌘Z finds the prompt it replaced.
     @ObservationIgnored private weak var describeUndoManager: UndoManager?
 
@@ -275,7 +298,7 @@ final class AppModel {
         backend.onReady = { [weak self] in
             self?.preloadRequested = nil
             // A description sent to the engine before it started again is lost; one waiting for it goes now.
-            if self?.describing?.sent == true { self?.describing = nil }
+            if let current = self?.describing, current.sent, !current.byLMStudio { self?.describing = nil }
             self?.sendDescription()
             self?.pump()
             self?.preloadIfUseful()
@@ -1039,7 +1062,7 @@ final class AppModel {
     }
 
     private func backendCrashed(_ message: String) {
-        if describing != nil {
+        if let current = describing, !current.byLMStudio {
             describing = nil
             if !isBusy { alert = AppAlert(title: "The engine stopped", message: message, offersLog: true) }
         }
@@ -1378,12 +1401,57 @@ final class AppModel {
 
     /// Writes a prompt that describes the picture at `url` in place of the prompt, as A1111's Interrogate and
     /// InvokeAI's Image to Prompt do: one block, its text coming in as the describer writes it, in the draft; ⌘Z brings
-    /// back what it replaced. When the describer is not on the Mac yet, the user is asked to download it first. A
-    /// generation under way goes on: the engine describes the picture after it, and a generation started meanwhile
-    /// waits the second or two a description takes.
+    /// back what it replaced. LM Studio writes it while its server runs with a model that reads pictures, unless
+    /// Settings → Apps says otherwise; else the engine, with Qwen2.5-VL.
     func describe(_ url: URL, undoManager: UndoManager? = nil) {
         // LM Studio has the prompt until it is done.
         guard !promptWriter.isWriting else { return }
+        describeUndoManager = undoManager
+        cancelDescription()
+        guard lmStudioDescriber != nil else { return describeInEngine(url) }
+        describeWithLMStudio(url)
+    }
+
+    /// LM Studio's description, its text coming in as it is written. Its server, seen before, may be off now: then
+    /// the engine describes the picture.
+    private func describeWithLMStudio(_ url: URL) {
+        let current = Description(picture: url, byLMStudio: true, phase: "encoding")
+        describing = current
+        describeTask = Task {
+            let answers = await LocalAppCatalog.shared.reaches(.lmStudio)
+            guard describing?.id == current.id else { return }
+            guard answers, let model = lmStudioDescriber else {
+                describing = nil
+                return describeInEngine(url)
+            }
+            var failure: String?
+            do {
+                var shownAt = Date.distantPast
+                let text = try await PromptWriter.describe(url, with: model) { [weak self] partial in
+                    // Ten times a second at most: each change of the settings is saved.
+                    guard let self, describing?.id == current.id, Date().timeIntervalSince(shownAt) >= 0.1 else { return }
+                    describing?.phase = "writing"
+                    writeDescription(partial)
+                    shownAt = Date()
+                }
+                if describing?.id == current.id { writeDescription(text) }
+            } catch is CancellationError {
+            } catch let error as URLError where error.code == .cancelled {
+            } catch {
+                failure = error.localizedDescription
+            }
+            // Stopped, or another description has taken its place.
+            guard describing?.id == current.id else { return }
+            describing = nil
+            describeTask = nil
+            if let failure { alert = AppAlert(title: "LM Studio didn’t describe the picture", message: failure) }
+        }
+    }
+
+    /// The engine's description, by Qwen2.5-VL. When it is not on the Mac yet, the user is asked to download it
+    /// first. A generation under way goes on: the engine describes the picture after it, and a generation started
+    /// meanwhile waits the second or two a description takes.
+    private func describeInEngine(_ url: URL) {
         guard MemoryEstimate.describerPeak <= MemoryEstimate.available() else {
             alert = AppAlert(
                 title: "Not enough memory to describe pictures",
@@ -1391,7 +1459,6 @@ final class AppModel {
             )
             return
         }
-        describeUndoManager = undoManager
         guard describerLocation != nil else {
             if downloads.progress(of: ModelCatalog.describer) != nil {
                 describeAfterDownload = url
@@ -1400,7 +1467,6 @@ final class AppModel {
             }
             return
         }
-        cancelDescription()
         describing = Description(picture: url)
         sendDescription()
     }
@@ -1412,7 +1478,7 @@ final class AppModel {
 
     /// Sends the description waiting for the engine, starting the engine if it is not running.
     private func sendDescription() {
-        guard var current = describing, !current.sent else { return }
+        guard var current = describing, !current.sent, !current.byLMStudio else { return }
         switch backend.status {
         case .ready:
             break
@@ -1440,6 +1506,8 @@ final class AppModel {
     func cancelDescription() {
         guard let describing else { return }
         self.describing = nil
+        describeTask?.cancel()
+        describeTask = nil
         if describing.sent { try? backend.send(.cancel(jobID: describing.id)) }
     }
 

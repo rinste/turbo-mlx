@@ -42,7 +42,7 @@ struct ContentView: View {
             Button("Download and Describe") { app.downloadDescriber(then: picture) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("Describing pictures uses \(ModelCatalog.describer.name), a \(Format.bytes(ModelCatalog.describerBytes)) download from Hugging Face (\(ModelCatalog.describer.license) license). It is downloaded once and stays on this Mac; Settings → Models can move it to the Trash.")
+            Text("Describing pictures uses \(ModelCatalog.describer.name), a \(Format.bytes(ModelCatalog.describerBytes)) download from Hugging Face (\(ModelCatalog.describer.license) license). It is downloaded once and stays on this Mac; Settings → Models can move it to the Trash. LM Studio can describe them instead, while its server runs with a model that reads pictures.")
         }
     }
 }

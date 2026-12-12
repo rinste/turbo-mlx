@@ -146,6 +146,25 @@ final class PromptWriter {
         return text
     }
 
+    // MARK: Describe Image
+
+    /// What a model that reads pictures is asked for with one, after the engine's own instruction for Qwen2.5-VL
+    /// (`Qwen25VLDescriber.instruction`).
+    private static let describeInstruction = "Write a prompt for a text-to-image model that would re-create this picture: one paragraph of at most about 150 words that starts with the kind of picture and its main subject, then describes the setting, the composition, the lighting and the colors. If the picture contains text, copy it exactly as written, in double quotes. Write only the prompt, in English: no preamble, heading, list, label or Markdown, and do not start it with “The picture” or “The image”."
+
+    /// A prompt that describes `picture`, by `model` of LM Studio's, `onDelta` getting it as it is written.
+    static func describe(_ picture: URL, with model: ServerTextModel, onDelta: @escaping @MainActor (String) -> Void) async throws -> String {
+        let apps = LocalAppCatalog.shared
+        guard let base = apps.base(of: .lmStudio) else {
+            throw DrawThingsRefusal(message: "LM Studio’s address in Settings › Apps is not one: \(apps.address(of: .lmStudio))")
+        }
+        guard let data = dataURL(picture) else {
+            throw DrawThingsRefusal(message: "Couldn’t read the picture \(picture.lastPathComponent).")
+        }
+        return try await ChatStream.send(to: base, token: apps.secret(of: .lmStudio), model: model.key, system: nil,
+                                         user: describeInstruction, pictures: [data], onDelta: onDelta)
+    }
+
     /// A picture as a data URL the chat accepts: a JPEG at most 1024 pixels long.
     private static func dataURL(_ file: URL) -> String? {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
@@ -167,17 +186,15 @@ nonisolated enum ChatStream {
     /// The reply to `user`, `onDelta` getting the text so far at each piece of the `data:` stream.
     /// What a model thinks before it answers (`<think>…</think>`) is left out. A server that answers
     /// whole instead is read whole.
-    static func send(to base: URL, token: String?, model: String, system: String, user: String, pictures: [String],
+    static func send(to base: URL, token: String?, model: String, system: String?, user: String, pictures: [String],
                      onDelta: @escaping @MainActor (String) -> Void) async throws -> String {
         var content: Any = user
         if !pictures.isEmpty {
             content = [["type": "text", "text": user] as [String: Any]]
                 + pictures.map { ["type": "image_url", "image_url": ["url": $0]] as [String: Any] }
         }
-        let body: [String: Any] = [
-            "model": model, "stream": true,
-            "messages": [["role": "system", "content": system], ["role": "user", "content": content]],
-        ]
+        let messages = (system.map { [["role": "system", "content": $0] as [String: Any]] } ?? []) + [["role": "user", "content": content]]
+        let body: [String: Any] = ["model": model, "stream": true, "messages": messages]
         var request = URLRequest(url: base.appending(path: "v1/chat/completions"), timeoutInterval: 3600)
         request.httpMethod = "POST"
         if let token, !token.isEmpty { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
