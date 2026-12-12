@@ -119,10 +119,11 @@ struct Session {
                 "prompt": family.takesPrompt,
                 "negative_prompt": model.supportsNegativePrompt,
                 "image": family.requiresReferenceImage ? "required" : family.takesReferenceImage ? "optional" : "none",
-                // nil (null): as many as given.
-                "max_images": !family.takesReferenceImage ? 0 : family.referenceLimit.map { $0 as Any } ?? NSNull(),
+                "max_images": family.takesReferenceImage ? family.maxReferenceImages : 0,
+                // The image starts from the picture, by --strength, rather than being edited from it.
+                "strength": family.startsFromImage,
                 "last_image": family.takesLastFrame,
-                "lora": family.takesLoRAs,
+                "max_loras": family.takesLoRAs ? ModelFamily.maxLoRAs : 0,
                 "lyrics": family.isSong,
                 "transparent": family.producesAlpha,
                 "half_precision": family.supportsHalfPrecision,
@@ -211,7 +212,7 @@ struct Session {
         var options = options
         options.images = try options.images.map(existingFile)
         options.lastImage = try options.lastImage.map(existingFile)
-        if let lora = options.lora { options.lora?.path = try existingFile(lora.path) }
+        options.loras = try options.loras.map { LoRAOption(path: try existingFile($0.path), scale: $0.scale) }
         if let file = options.lyricsFile {
             guard let text = try? String(contentsOfFile: try existingFile(file), encoding: .utf8) else {
                 throw CLIError.usage("cannot read the lyrics in \(file)")
@@ -221,9 +222,10 @@ struct Session {
         let plan = try GenerationPlan(options: options, model: model, memory: environment.memory, pictureSize: Self.pictureSize)
 
         // Before anything is downloaded: a request this Mac cannot hold must not fetch gigabytes first.
-        let loraGigabytes = options.lora.flatMap { lora in
-            (try? FileManager.default.attributesOfItem(atPath: lora.path)[.size] as? Int64).map { Double($0) / Double(1 << 30) }
-        } ?? 0
+        let loraGigabytes = options.loras.reduce(0.0) { total, lora in
+            let bytes = (try? FileManager.default.attributesOfItem(atPath: lora.path)[.size] as? Int64) ?? 0
+            return total + Double(bytes) / Double(1 << 30)
+        }
         if let blocker = plan.memoryBlocker(memory: environment.memory, models: catalog, loraGigabytes: loraGigabytes) {
             throw CLIError(.notEnoughMemory, blocker)
         }
@@ -274,6 +276,9 @@ struct Session {
             throw CLIError(.notEnoughMemory, blocker)
         }
 
+        if model.family.media == .video, plan.size.isExperimentalClip {
+            console.note("experimental: \(plan.size.width) × \(plan.size.height) is far larger than the clips LTX was made for; it takes very long, and a long clip may not finish")
+        }
         let textEncoder = locator.companionLocation(of: model)
         for (index, (seed, output)) in zip(seeds, outputs).enumerated() {
             let counter = outputs.count > 1 ? " (\(index + 1) of \(outputs.count))" : ""
@@ -327,8 +332,8 @@ struct Session {
         for key in ["width", "height", "frames", "fps", "duration", "sample_rate", "gaussians", "poster"] {
             if let value = done[key], !(value is NSNull) { result[key] = value }
         }
-        if let seconds = done["seconds"] as? Double { result["seconds"] = (seconds * 100).rounded() / 100 }
-        if let peak = done["peak_memory"] as? Int { result["peak_memory_gb"] = (Double(peak) / Double(1 << 30) * 10).rounded() / 10 }
+        if let seconds = done["seconds"] as? Double { result["seconds"] = Reports.number(seconds, decimals: 2) }
+        if let peak = done["peak_memory"] as? Int { result["peak_memory_gb"] = Reports.number(Double(peak) / Double(1 << 30), decimals: 1) }
         return result
     }
 
@@ -339,6 +344,7 @@ struct Session {
         if let duration = plan.duration { parts.append("\(format(duration)) s") }
         parts.append("\(plan.steps) steps")
         if plan.guidance != 1 { parts.append("guidance \(format(plan.guidance))") }
+        if let kept = plan.imageStrength { parts.append("strength \(format(((1 - kept) * 100).rounded() / 100))") }
         if plan.lowMemory { parts.append("save memory") }
         return parts.joined(separator: ", ")
     }
@@ -354,8 +360,10 @@ struct Session {
         #if canImport(ImageIO)
         guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int
+              var width = properties[kCGImagePropertyPixelWidth] as? Int, var height = properties[kCGImagePropertyPixelHeight] as? Int
         else { return nil }
+        // Turned upright, as the engine reads it.
+        if let orientation = properties[kCGImagePropertyOrientation] as? Int, orientation >= 5 { swap(&width, &height) }
         return PixelSize(width: width, height: height)
         #else
         return nil
@@ -467,6 +475,12 @@ final class Progress: @unchecked Sendable {
 }
 
 enum Reports {
+    /// A number with that many decimals at most: JSONSerialization writes a Double's 17 digits (26.629999999999999).
+    static func number(_ value: Double, decimals: Int) -> NSDecimalNumber {
+        NSDecimalNumber(string: String(format: "%.\(decimals)f", locale: Locale(identifier: "en_US_POSIX"), value),
+                        locale: Locale(identifier: "en_US_POSIX"))
+    }
+
     /// One line of JSON with sorted keys: what `--json` prints.
     static func json(_ value: Any) -> String {
         let data = (try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)

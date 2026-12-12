@@ -49,9 +49,8 @@ nonisolated struct GenerationSettings: Codable, Equatable, Sendable {
     static let resolutions = [512, 768, 1024, 1536, 2048]
     /// Video: 640 gives 768 × 512 at 3:2 and 768 gives 1024 × 576 at 16:9, the sizes LTX-2 is at ease with.
     static let videoResolutions = [512, 640, 768]
-    /// Video, experimental: the short side, in pixels, as 1080p, 1440p and 4K are named. Far above
-    /// the sizes LTX-2 was made for, so slow, and not always as good.
-    static let hdVideoResolutions = [1080, 1440, 2160]
+    /// Video, experimental: 1080p, 1440p and 4K.
+    static let hdVideoResolutions = PixelSize.hdVideoResolutions
     static let videoDurations = 1.0...10.0
     static let videoFrameRates = [24, 25, 30]
     static let guidanceRange = 1.0...7.0
@@ -138,9 +137,8 @@ nonisolated struct GenerationSettings: Codable, Equatable, Sendable {
             : aspect.size(base: resolution)
     }
 
-    /// Whether the clip is larger than the sizes LTX-2 is at ease with: an HD preset, or a custom
-    /// size of more than a megapixel.
-    var isExperimentalVideo: Bool { videoSize.ltxRenderSize.megapixels > 1.1 }
+    /// Whether the clip is larger than the sizes LTX-2 is at ease with.
+    var isExperimentalVideo: Bool { videoSize.isExperimentalClip }
 
     /// The clip's size: sides multiples of 64, but for the HD presets and a custom size, which may
     /// have any even sides (`PixelSize.ltxRenderSize`).
@@ -149,14 +147,7 @@ nonisolated struct GenerationSettings: Codable, Equatable, Sendable {
             return PixelSize(width: PixelSize.snapped(Double(customWidth), multiple: 2),
                              height: PixelSize.snapped(Double(customHeight), multiple: 2))
         }
-        return Self.videoSize(aspect: aspect, resolution: videoResolution)
-    }
-
-    private static func videoSize(aspect: AspectRatio, resolution: Int) -> PixelSize {
-        guard hdVideoResolutions.contains(resolution) else { return aspect.size(base: resolution, multiple: 64) }
-        let ratio = aspect.ratio
-        let longSide = PixelSize.snapped(Double(resolution) * max(ratio, 1 / ratio), multiple: 2)
-        return ratio >= 1 ? PixelSize(width: longSide, height: resolution) : PixelSize(width: resolution, height: longSide)
+        return PixelSize.clip(ratio: aspect.ratio, resolution: videoResolution)
     }
 
     func size(for family: ModelFamily) -> PixelSize {
@@ -343,7 +334,7 @@ nonisolated struct GenerationSettings: Codable, Equatable, Sendable {
         let resolutions = video ? Self.videoResolutions + Self.hdVideoResolutions : Self.resolutions
         for aspect in AspectRatio.allCases {
             for resolution in resolutions
-            where (video ? Self.videoSize(aspect: aspect, resolution: resolution) : aspect.size(base: resolution, multiple: multiple)) == size {
+            where (video ? PixelSize.clip(ratio: aspect.ratio, resolution: resolution) : aspect.size(base: resolution, multiple: multiple)) == size {
                 self.aspect = aspect
                 if video { videoResolution = resolution } else { self.resolution = resolution }
                 usesCustomSize = false
@@ -566,4 +557,7 @@ nonisolated enum ReferencePicture {
         sizes.withLock { $0[name] = size }
         return size
     }
+
+    /// The same, 0 × 0 for a picture that cannot be read.
+    static func sizeOrEmpty(_ name: String) -> PixelSize { size(name) ?? PixelSize(width: 0, height: 0) }
 }

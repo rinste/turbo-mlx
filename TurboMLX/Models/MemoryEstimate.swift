@@ -129,7 +129,7 @@ nonisolated enum MemoryEstimate {
     // LTX-2.5 4-bit (30 September 2026), its Gemma 4 larger than Gemma 3 in 4 bits: 19.1 GB with
     // Save memory for 5 s at 768 × 512, 33.8 GB without it for 5 s at 640 × 640, the formula's
     // 18.2 and 30.7 plus about 1 and 3 GB.
-    // The large sizes (`GenerationSettings.hdVideoResolutions`) are not measured but for a second at
+    // The large sizes (`PixelSize.hdVideoResolutions`) are not measured but for a second at
     // 1080p, 16.2 GB: past the largest clip of those above (5 s at 1024 × 576) the transformer's phase is
     // taken to grow by each token as the fitted line with Save memory does.
     private static func clipPeak(model: ModelDescriptor, size: PixelSize, frames: Int, lowMemory: Bool, memory: Double) -> Double {

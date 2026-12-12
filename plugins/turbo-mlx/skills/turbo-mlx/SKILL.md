@@ -22,6 +22,10 @@ The contract that matters for an agent:
   running) · `130` interrupted.
 - **Nothing is interactive**: no prompts, no dialogs. Anything risky needs an explicit flag.
 
+If the Turbo MLX app's MCP server is connected (tools `list_models`, `generate`, `get_job`), prefer
+it while the app is open: what it makes also lands in the app's history. `turbo` needs no app open,
+and writes the files where you say.
+
 ## 1. Find the tool
 
 ```bash
@@ -52,8 +56,8 @@ turbo models --installed --json
 already downloaded (`installed`) and those that fit this Mac (`fits`), and whether a generation is
 running (`busy`). `turbo models --json` lists the whole catalog; each entry has `id`, `media`
 (image, video, song, sound, model3d), `ram_gb`, `size_bytes`, `installed`, `fits`, its `inputs`
-(prompt, image required/optional, how many pictures `max_images`, last image, LoRA, lyrics…) and
-its `defaults` (steps, step range, guidance, guidance range). Read it instead of guessing what a
+(prompt, image required/optional, how many pictures `max_images`, `strength`, last image, how many
+LoRAs `max_loras`, lyrics…) and its `defaults` (steps, step range, guidance, guidance range). Read it instead of guessing what a
 model accepts.
 
 Model ids: the full Hugging Face id or the part after the slash (`z-image-turbo-mflux-q4`) both
@@ -116,11 +120,21 @@ turbo generate qwen-image-2512-mflux-q4 "a crowded night market in Taipei" --neg
 turbo generate qwen-image-edit-2511-mflux-q4 "make it winter, snow on the roofs" --image photo.png --out winter.png
 turbo generate flux2-klein-4b-mflux-q4 "put the cat from the second picture on the sofa" --image room.png --image cat.png
 
-# A LoRA (Z-Image, FLUX.2/3 Klein, Qwen-Image, LTX)
+# Start from a picture instead of editing it: the prompt describes the whole new image, --strength
+# how far it may go from the picture (0.05-0.95; 0.3 changes details, 0.75 keeps layout and colors)
+turbo generate z-image-turbo-mflux-q4 "an oil painting of a harbor at dawn" --image photo.png --strength 0.6
+
+# LoRAs, up to 3 together, each with its own scale (Z-Image, FLUX.2/3 Klein, MOSS-Image, Qwen-Image, LTX)
 turbo generate z-image-turbo-mflux-q4 "portrait of an astronaut" --lora ~/loras/style.safetensors --lora-scale 0.8
+turbo generate z-image-turbo-mflux-q4 "portrait of an astronaut" \
+  --lora ~/loras/person.safetensors --lora-scale 1 --lora ~/loras/style.safetensors --lora-scale 0.6
 ```
 
-Defaults come from the model (steps, guidance; 1024² for images, 640² for clips). `--steps`
+A LoRA is made for one model: ask the user which file goes with which, and for its trigger words,
+which belong in the prompt.
+
+Defaults come from the model (steps, guidance; 1024² for images, 640² for clips, in the shape of
+`--image` when there is one and neither `--size` nor `--aspect` is given). `--steps`
 outside the model's range, and `--guidance` outside 1–7 or on a distilled model that has none,
 are refused with the reason (exit 2): read `defaults` in `turbo models --json` (LTX's `--quality`
 mode has its own, under `defaults.quality`). Below 64 GB, *Save memory* is on by default (`--no-save-memory` to turn it
@@ -129,7 +143,7 @@ off where the memory allows).
 ### Video, songs, sound effects, 3D, upscales
 
 ```bash
-# A clip with sound (sides multiples of 64, 1–10 s, 24/25/30 fps): an MP4 plus a poster PNG
+# A clip with sound (1–10 s, 24/25/30 fps): an MP4 plus a poster PNG
 turbo generate ltx-2.3-mlx-q4 "waves rolling onto a beach at sunset, gulls crying" --aspect 16:9 --duration 5 --json
 
 # From a first (and optionally a last) frame
@@ -138,6 +152,10 @@ turbo generate ltx-2.3-mlx-q4 "the camera slowly pushes in" --image start.png --
 # LTX-2.5 picks the clip's length itself; --quality runs LTX's slower, guided pipeline
 turbo generate ltx-2.5-mlx-q4 "a chef flips a pancake, kitchen sounds" --auto-duration
 turbo generate ltx-2.3-mlx-q4 "a red kite over green hills" --quality --yes
+
+# 1080p, 1440p and 4K (--resolution 1080, 1440, 2160: the short side) are experimental: minutes for one
+# second at 1080, far longer above. Only when the user asks for them, starting from 1 second
+turbo generate ltx-2.5-mlx-q4 "a lighthouse in a storm" --resolution 1080 --aspect 16:9 --duration 1
 
 # A song (WAV, 44.1 kHz stereo): a description plus lyrics with [verse]/[chorus] tags, or instrumental
 turbo generate MiniMax-Music3-4bit "upbeat indie pop, female vocals, guitars" --lyrics-file song.txt --duration 90

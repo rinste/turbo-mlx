@@ -1,5 +1,4 @@
 import Foundation
-import ImageIO
 
 /// How long a generation should take on this Mac, for the Generate button. It follows the finished
 /// generations of the same model in the history; a model not used yet gets the times measured on an
@@ -269,55 +268,11 @@ enum TimeEstimate {
         return 1 / (size * perCore)
     }()
 
-    /// The tokens `references` add to each pass of a family that reads several, for an image of `imagePixels`.
+    /// The tokens `references`, files of the references folder, add to each pass of a family that reads
+    /// several, for an image of `imagePixels`.
     static func tokens(of references: [String], family: ModelFamily, imagePixels: Double) -> Double {
-        switch family {
-        case .flux3Klein where references.count == 1: Double(flux3ReferenceTokens(references[0]))
-        case .flux2Klein, .flux3Klein: Double(references.map { referenceTokens($0) }.reduce(0, +))
-        // Each at about the image's size; it always has one.
-        case .qwenImageEdit: imagePixels / 256 * Double(max(references.count, 1))
-        default: 0
-        }
+        ReferenceTokens.count(of: references.map(ReferencePicture.sizeOrEmpty), family: family, imagePixels: imagePixels)
     }
-
-    /// The tokens a reference image adds to each of FLUX.2 Klein's passes, as the engine encodes it
-    /// (`KleinReference`): in its own proportions at most about a megapixel, sides cut to multiples of
-    /// 16, a token per 16 × 16 pixels. FLUX 3 reads each of several pictures the same way
-    /// (`Flux3References.prepareMultiReference`). Read from the file's header once per picture.
-    static func referenceTokens(_ name: String?) -> Int {
-        guard let name else { return 0 }
-        if let known = referenceTokenCounts[name] { return known }
-        var tokens = 0
-        if let source = CGImageSourceCreateWithURL(HistoryStore.referenceURL(name) as CFURL, nil),
-           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-           let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int {
-            let scale = min(1, (1_048_576 / Double(width * height)).squareRoot())
-            tokens = (Int((Double(width) * scale).rounded()) / 16) * (Int((Double(height) * scale).rounded()) / 16)
-        }
-        referenceTokenCounts[name] = tokens
-        return tokens
-    }
-
-    private static var referenceTokenCounts: [String: Int] = [:]
-
-    /// FLUX 3 reads a single picture whole, on a canvas of up to 4 MP (`Flux3References`): its
-    /// tokens, from the PNG's header.
-    static func flux3ReferenceTokens(_ name: String?) -> Int {
-        guard let name else { return 0 }
-        if let known = flux3ReferenceTokenCounts[name] { return known }
-        var tokens = 0
-        if let source = CGImageSourceCreateWithURL(HistoryStore.referenceURL(name) as CFURL, nil),
-           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-           let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int {
-            let scale = min(1, (4_194_304 / Double(width * height)).squareRoot(), 4096 / Double(max(width, height)))
-            func canvas(_ side: Int) -> Int { min(4096, max(64, (Int((Double(side) * scale).rounded()) + 15) / 16 * 16)) }
-            tokens = (canvas(width) / 16) * (canvas(height) / 16)
-        }
-        flux3ReferenceTokenCounts[name] = tokens
-        return tokens
-    }
-
-    private static var flux3ReferenceTokenCounts: [String: Int] = [:]
 
     private static func median(_ values: [Double]) -> Double? {
         guard !values.isEmpty else { return nil }

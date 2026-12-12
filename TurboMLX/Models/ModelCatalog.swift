@@ -122,6 +122,12 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
         }
     }
 
+    /// The most LoRAs a model takes at once. The engine adds each one's small matrices to the
+    /// layers it adapts, every family alike, and Draw Things over gRPC takes a list, but their
+    /// effects add up: past a few the picture falls apart, and their rows would crowd the bar
+    /// under the column, which does not scroll.
+    static let maxLoRAs = 3
+
     /// Files of the model's repository that only the Quality mode needs, downloaded when it is first
     /// chosen: LTX's dev (undistilled) transformer, which its guided first stage runs.
     var qualityFiles: [String] { isLTX ? ["transformer-dev.safetensors"] : [] }

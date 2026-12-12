@@ -423,11 +423,12 @@ enum MCPTools {
         // unless the agent gave a shape.
         if width == nil, height == nil, aspect == nil, !family.isUpscaler, family.media == .image || family.media == .video,
            let picture = settings.referenceImage.flatMap(ReferencePicture.size), picture.width > 0, picture.height > 0 {
-            let side = Double(family.media == .video ? settings.videoResolution : settings.resolution)
-            let ratio = (Double(picture.width) / Double(picture.height)).squareRoot()
+            let ratio = Double(picture.width) / Double(picture.height)
+            let size = family.media == .video ? PixelSize.clip(ratio: ratio, resolution: settings.videoResolution)
+                : PixelSize.fitting(ratio: ratio, base: settings.resolution, multiple: family.sizeMultiple)
             settings.usesCustomSize = true
-            settings.customWidth = min(max(Int((side * ratio).rounded()), 256), 2048)
-            settings.customHeight = min(max(Int((side / ratio).rounded()), 256), 2048)
+            settings.customWidth = size.width
+            settings.customHeight = size.height
         }
 
         switch app.blocker(for: model, with: settings) {

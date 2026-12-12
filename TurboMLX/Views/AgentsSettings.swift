@@ -67,6 +67,28 @@ struct AgentsSettings: View {
                 }
                 .foregroundStyle(.secondary)
             }
+            if let turbo = Self.turboLink {
+                Section {
+                    LabeledContent("turbo") {
+                        HStack {
+                            Text(turbo)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                            Button("Copy") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(turbo, forType: .string)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Command Line").font(.callout)
+                } footer: {
+                    Text("Makes the same things from the Terminal, a script or an agent that works there, with the models you downloaded and also when the app is closed; the files go where you say, not in the history. Paste this in the Terminal once to add it, then type “turbo help”.")
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
         .formStyle(.grouped)
         .onAppear(perform: reload)
@@ -74,6 +96,13 @@ struct AgentsSettings: View {
             MCPClients.othersAllowed = others
             app.mcp.update(for: app)
         }
+    }
+
+    /// What puts the command-line tool of this copy of the app on the PATH (`turbo link`), as the Terminal takes it.
+    private static var turboLink: String? {
+        let tool = Bundle.main.bundleURL.appending(path: "Contents/MacOS/turbo").path(percentEncoded: false)
+        guard FileManager.default.isExecutableFile(atPath: tool) else { return nil }
+        return "'\(tool.replacingOccurrences(of: "'", with: "'\\''"))' link"
     }
 
     private func reload() {

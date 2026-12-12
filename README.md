@@ -193,11 +193,12 @@ the history like anything else: click it for its prompt, model and settings. An 
 downloads a model: a missing one is yours to download. When the app is closed, the first request
 opens it.
 
-## Command line and coding agents
+### Command line
 
 The app carries `turbo`, a command line for the same models, folder and engine: for scripts,
-batch jobs, and coding agents that make assets for you (a hero image, an icon, a placeholder
-clip) without anything leaving the Mac. Put it on your PATH once:
+batch jobs, and coding agents that work in a terminal. Unlike what an assistant asks of the app
+above, it runs with the app closed and writes the files where you say, not in the history. Put it
+on your PATH once (Settings → Agents has the command to copy):
 
 ```bash
 "/Applications/Turbo MLX.app/Contents/MacOS/turbo" link    # links ~/.local/bin/turbo
@@ -208,6 +209,8 @@ turbo models --installed                      # what is downloaded, what fits th
 turbo download z-image-turbo-mflux-q4         # resumable, into the app's models folder
 turbo generate z-image-turbo-mflux-q4 "a lighthouse at dusk, film photo" --aspect 3:2 --seed 7
 turbo generate qwen-image-edit "make it winter" --image photo.png --out winter.png
+turbo generate z-image-turbo-mflux-q4 "an oil painting" --image photo.png --strength 0.6
+turbo generate z-image-turbo-mflux-q4 "a portrait" --lora person.safetensors --lora style.safetensors --lora-scale 0.6
 turbo generate ltx-2.3-mlx-q4 "waves at sunset, gulls" --duration 5 --json
 turbo upscale photo.png --scale 2
 turbo doctor
@@ -216,8 +219,8 @@ turbo doctor
 The paths of the files it makes go to stdout (one JSON object per file with `--json`), progress
 and the seed to stderr, and the exit code says what happened (3: model not downloaded, 4: not
 enough memory, 6: the app is generating…); `turbo help generate` lists every option. The app and
-`turbo` never generate at the same time: whichever starts second waits. The sealed
-build, sandboxed throughout, does not carry it.
+`turbo` never generate at the same time: the app waits for `turbo`, and `turbo` says the app is
+busy, or waits for it with `--wait`. The sealed build, sandboxed throughout, does not carry it.
 
 For coding agents there is a plugin, [plugins/turbo-mlx](plugins/turbo-mlx), with a skill that
 teaches them to check the Mac, ask before downloading a model, generate and report the seed. In

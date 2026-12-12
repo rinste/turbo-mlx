@@ -6,12 +6,12 @@ says what each model is good at, from the Turbo MLX README.
 | Model id (`turbo …`) | Makes | Min. RAM | Download | Good for |
 |---|---|---|---|---|
 | `Ming-Image-0.1-Design-mflux-q8-te5` | image | 24 GB | 19.3 GB | graphic design and typography, PNG with a transparent background (`--transparent`) |
-| `z-image-turbo-mflux-q4` | image | 16 GB | 5.9 GB | photorealism, text in the image; the first choice on 16 GB |
+| `z-image-turbo-mflux-q4` | image | 16 GB | 5.9 GB | photorealism, text in the image; the first choice on 16 GB; starts from a picture with `--strength` |
 | `z-image-turbo-mflux-q8` | image | 24 GB | 11 GB | the same, 8-bit, closer to the original |
-| `flux2-klein-4b-mflux-q4` | image, edit | 24 GB | 4.6 GB | the fastest (4 steps); edits a picture, several references (`--image` twice) |
+| `flux2-klein-4b-mflux-q4` | image, edit | 24 GB | 4.6 GB | the fastest (4 steps); edits a picture, up to four references (`--image` twice), or starts from one with `--strength` |
 | `flux-3-image-klein` | image, edit | 16 GB | 20.3 GB | the finest photos and legible text; **gated**: accept its terms on Hugging Face |
 | `MOSS-Image-SFT-bf16` | image | 16 GB | 27.2 GB | long text in English and Chinese, layouts from JSON prompts; slow (50 steps) |
-| `qwen-image-2512-mflux-q4` | image | 32 GB | 27.6 GB | rich scenes and long text; slow |
+| `qwen-image-2512-mflux-q4` | image | 32 GB | 27.6 GB | rich scenes and long text; slow; starts from a picture with `--strength` |
 | `qwen-image-edit-2511-mflux-q4` | edit | 32 GB | 29 GB | changes a picture as asked and keeps the rest; needs `--image` |
 | `SenseNova-U1.5-8B-MoT-8step-4bit` | image, edit | 16 GB | 11.8 GB | photos, posters, infographics with legible text |
 | `ltx-2.3-mlx-q4` | video + sound | 32 GB | 28.5 GB | clips from a prompt, or from first/last frames |

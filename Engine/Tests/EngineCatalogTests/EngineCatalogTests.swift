@@ -7,10 +7,12 @@ import TurboEngineCore
 @Suite struct EngineCatalogTests {
     @Test func everyFamilyOfTheCatalogIsOneTheEngineRuns() {
         let engine = Set(Engine.families)
-        for family in ModelFamily.allCases {
-            #expect(engine.contains(family.rawValue), "\(family.rawValue) is in the catalog, not in the engine")
+        // But Draw Things' models, which run there.
+        let families = ModelFamily.allCases.filter(\.runsInEngine).map(\.rawValue)
+        for family in families {
+            #expect(engine.contains(family), "\(family) is in the catalog, not in the engine")
         }
-        #expect(engine == Set(ModelFamily.allCases.map(\.rawValue)))
+        #expect(engine == Set(families))
     }
 
     /// Every request the tool can build for a catalog model decodes as the engine's wire command.
@@ -29,5 +31,28 @@ import TurboEngineCore
             #expect(command.model?.family == model.family.rawValue)
             #expect(command.params?.output == output.path)
         }
+    }
+
+    /// The keys of what the app and the tool added since the wire was first written are the engine's.
+    @Test func strengthLoRAsAndLargeClipsReachTheEngine() throws {
+        func params(_ id: String, _ configure: (inout GenerateOptions) -> Void) throws -> GenerationParams? {
+            var options = GenerateOptions(model: id)
+            options.prompt = "a lighthouse at dusk"
+            configure(&options)
+            let model = try #require(ModelCatalog.builtIn.first { $0.id == id })
+            let plan = try GenerationPlan(options: options, model: model, memory: 128, pictureSize: { _ in nil })
+            return try Wire.command(from: plan.request(seed: 1, output: URL(fileURLWithPath: "/tmp/o"), modelPath: URL(fileURLWithPath: "/tmp/m"),
+                                                       textEncoderPath: nil).commandLine(id: "x")).params
+        }
+        let image = try params("mflux-community/z-image-turbo-mflux-q4") {
+            $0.images = ["/tmp/a.png"]
+            $0.strength = 0.4
+            $0.loras = [LoRAOption(path: "/tmp/a", scale: 0.5), LoRAOption(path: "/tmp/b", scale: 1)]
+        }
+        #expect(image?.imageStrength == 0.6)
+        #expect(image?.loras?.count == 2)
+        let clip = try params("dgrauet/ltx-2.5-mlx-q4") { $0.resolution = 1080; $0.aspect = .landscape16x9; $0.duration = 1 }
+        #expect(clip?.height == 1088)
+        #expect(clip?.videoHeight == 1080)
     }
 }

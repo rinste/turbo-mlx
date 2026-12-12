@@ -863,7 +863,7 @@ private struct JobView: View {
     /// A queued job's turn, as the Generate button counts it.
     private var turn: String {
         switch app.pendingJobs.firstIndex(where: { $0 === job }) ?? 0 {
-        case 0: "Starts when the engine is ready"
+        case 0: app.waitsForTool ? "Starts when turbo, in the Terminal, is done" : "Starts when the engine is ready"
         case 1: "Starts when the one in progress is done"
         case let ahead: "Starts after the \(ahead) ahead of it"
         }

@@ -107,7 +107,7 @@ struct BackendStatusButton: View {
 
     private var color: Color {
         switch app.backend.status {
-        case .ready: app.loadingModel == nil ? .green : .yellow
+        case .ready: app.loadingModel == nil && !app.waitsForTool ? .green : .yellow
         case .starting, .checking: .yellow
         case .stopped: .gray
         case .failed: .red
@@ -121,6 +121,7 @@ struct BackendStatusButton: View {
         case .starting: return "Starting the engine…"
         case .ready:
             if let job = app.activeJob { return "Generating · \(job.model.family.displayName)" }
+            if app.waitsForTool { return "Waiting for turbo" }
             if let loading = app.loadingModel { return "Loading \(loading.family.displayName)…" }
             if let loaded = app.loadedModel { return "Ready · \(loaded.family.displayName) in memory" }
             return app.backend.loadedModelPath == nil ? "Ready" : "Ready · model in memory"

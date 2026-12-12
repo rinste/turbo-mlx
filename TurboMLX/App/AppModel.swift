@@ -156,12 +156,15 @@ final class AppModel {
 
     private(set) var queue: [GenerationJob] = []
     private(set) var activeJob: GenerationJob? {
-        didSet { if activeJob == nil { generationLock.release() } }
+        didSet { releaseLockWhenIdle() }
     }
-    /// Held while a job runs, so that the `turbo` command-line tool never generates at the same
-    /// time (and waits, or says so); the app waits for the tool's generation the same way.
+    /// Held while the engine works (a job, a picture's description), so that the `turbo` command-line
+    /// tool never generates at the same time (and waits, or says so); the app waits for the tool's
+    /// generation the same way.
     private let generationLock = GenerationLock()
-    @ObservationIgnored private var waitingForTool = false
+    /// `turbo` is generating, and what is asked of the engine starts when it is done.
+    private(set) var waitsForTool = false
+    @ObservationIgnored private var toolRetry: Task<Void, Never>?
     var viewer = ViewerSelection.live
     var alert: AppAlert?
 
@@ -180,7 +183,9 @@ final class AppModel {
         var block: PromptBlock.ID?
     }
 
-    private(set) var describing: Description?
+    private(set) var describing: Description? {
+        didSet { releaseLockWhenIdle() }
+    }
     /// Where the describer is on disk, when it is downloaded (`ModelCatalog.describer`).
     private(set) var describerLocation: URL?
     /// A picture to describe once the user agrees to download the describer: the question shows while it is set.
@@ -506,7 +511,9 @@ final class AppModel {
             }
             return
         }
-        guard backend.status == .ready, backend.loadedModelPath != location.path, preloadRequested != location.path
+        // Nor while `turbo` generates: the model would take its memory.
+        guard backend.status == .ready, backend.loadedModelPath != location.path, preloadRequested != location.path,
+              !generationLock.isBusy
         else { return }
         preloadRequested = location.path
         try? backend.send(.load(model: model, modelPath: location.path, textEncoderPath: locator.companionLocation(of: model)?.path,
@@ -672,12 +679,10 @@ final class AppModel {
         let frames = model.family.media == .video ? settings.videoFrames
             : model.family.isSong ? Int(settings.songSeconds * 25)
             : model.family.media == .audio ? Int(settings.soundSeconds * 50) : nil
-        // Qwen-Image Edit's figures were measured with a picture: only those after it are counted.
         // An image that starts from its picture reads it once, before the passes.
         let given = settings.startsFromImage(for: model.family) ? [] : settings.referenceImages(for: model.family)
-        let counted = model.family == .qwenImageEdit ? Array(given.dropFirst()) : given
-        let references = counted.isEmpty ? 0
-            : TimeEstimate.tokens(of: counted, family: model.family, imagePixels: Double(size.width * size.height)) * 256 / 1_000_000
+        let references = ReferenceTokens.megapixels(of: given.map(ReferencePicture.sizeOrEmpty), family: model.family,
+                                                    imagePixels: Double(size.width * size.height))
         func estimate(lowMemory: Bool, references: Double) -> Double? {
             MemoryEstimate.peak(model: model, size: size, frames: frames, references: references, lowMemory: lowMemory)
         }
@@ -697,7 +702,7 @@ final class AppModel {
             "turn on Save memory"
         } else if loras > 0, peak <= MemoryEstimate.available() {
             settings.loras(for: model.family).count > 1 ? "use fewer LoRAs" : "generate without the LoRA"
-        } else if counted.count > 1, let fewer = estimate(lowMemory: settings.lowMemory, references: 0), fewer + loras <= MemoryEstimate.available() {
+        } else if given.count > 1, let fewer = estimate(lowMemory: settings.lowMemory, references: 0), fewer + loras <= MemoryEstimate.available() {
             "use fewer reference images"
         } else if model.family.isUpscaler {
             "choose a smaller scale"
@@ -858,6 +863,31 @@ final class AppModel {
         queueChanged()
     }
 
+    /// Takes the engine's turn on this Mac, or false while the command-line tool is generating: two
+    /// models at once would share the memory. What waits for it is tried again every two seconds.
+    private func takesLock() -> Bool {
+        guard generationLock.acquire() == .busy else {
+            waitsForTool = false
+            return true
+        }
+        waitsForTool = true
+        if toolRetry == nil {
+            toolRetry = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                guard let self else { return }
+                toolRetry = nil
+                waitsForTool = false
+                sendDescription()
+                pump()
+            }
+        }
+        return false
+    }
+
+    private func releaseLockWhenIdle() {
+        if activeJob == nil, describing?.sent != true { generationLock.release() }
+    }
+
     private func pump() {
         defer { queueChanged() }
         guard activeJob == nil, let job = queue.first else { return }
@@ -872,22 +902,11 @@ final class AppModel {
             backend.ensureWorker()
             return
         }
-        // The command-line tool is generating: two models at once would share the memory. The
-        // queue starts when it is done.
-        guard generationLock.acquire() != .busy else {
-            guard !waitingForTool else { return }
-            waitingForTool = true
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(2))
-                self?.waitingForTool = false
-                self?.pump()
-            }
-            return
-        }
+        guard takesLock() else { return }
         queue.removeFirst()
         guard let location = installed[job.model.id] else {
             job.failure = "\(job.model.name) is no longer on disk."
-            generationLock.release()
+            releaseLockWhenIdle()
             alert = AppAlert(title: "Model not found", message: "\(job.model.name) is no longer on disk.")
             pump()
             return
@@ -1511,6 +1530,7 @@ final class AppModel {
             describing = nil
             return
         }
+        guard takesLock() else { return }
         do {
             try backend.send(.describe(id: current.id, describerPath: location.path, image: current.picture))
             current.sent = true

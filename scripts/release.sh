@@ -12,7 +12,8 @@
 #
 # To publish a version: raise MARKETING_VERSION and CURRENT_PROJECT_VERSION in the project (Sparkle
 # compares build numbers, so the second must grow with every release; the script checks it against
-# the published one), run `swift scripts/make-acknowledgements.swift` if dependencies changed, push
+# the published one), the same version in TurboCLI.version and the plugin's manifests (`swift test`
+# in Engine names those left behind), run `swift scripts/make-acknowledgements.swift` if dependencies changed, push
 # the version's news to main (news/index.html, the What's New window: GitHub serves the old page for
 # up to five minutes, and whoever updates sooner would see that one), run
 # this script and attach both files to a GitHub release tagged with the same version (v1.1 for
@@ -114,6 +115,11 @@ if codesign -d --entitlements - "$APP/Contents/MacOS/turbo" 2>/dev/null | grep -
   exit 1
 fi
 "$APP/Contents/MacOS/turbo" --version || { print -u2 "turbo does not run"; exit 1 }
+# TurboCLI.version is written by hand; PluginManifestTests then asks the same of the plugin's manifests.
+[[ "$("$APP/Contents/MacOS/turbo" --version)" == "turbo $VERSION "* ]] || {
+  print -u2 "turbo does not say it is $VERSION: raise TurboCLI.version and the plugin's manifests"
+  exit 1
+}
 
 step "Notarizing (profile $PROFILE)"
 ditto -c -k --keepParent "$APP" "$OUT/notarize.zip"

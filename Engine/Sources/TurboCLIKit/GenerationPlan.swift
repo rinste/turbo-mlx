@@ -29,6 +29,11 @@ struct GenerationPlan {
     let duration: Double?
     let lyrics: String?
     let negativePrompt: String?
+    /// What the engine keeps of the picture an image starts from (mflux's image strength): nil when there is none, or
+    /// when the model edits it instead.
+    let imageStrength: Double?
+    /// The megapixels the pictures beside the image count as, for its memory (`ReferenceTokens`).
+    let references: Double
 
     /// The defaults the app starts a clip, a song and a sound effect with (GenerationSettings).
     static let defaultVideoSeconds = 5.0
@@ -39,6 +44,11 @@ struct GenerationPlan {
     static let defaultSoundSeconds = 10.0
     /// The app's guidance slider (GenerationSettings.guidanceRange).
     static let guidanceRange = 1.0...7.0
+    /// How far an image may go from the picture it starts from (GenerationSettings.imageChange).
+    static let strengthRange = 0.05...0.95
+    static let defaultStrength = 0.75
+    /// A clip's resolutions besides the large ones (PixelSize.hdVideoResolutions).
+    static let videoResolutions = 256...1024
 
     /// `pictureSize` reads an input picture's size (an upscale's result depends on it).
     init(options: GenerateOptions, model: ModelDescriptor, memory: Double, pictureSize: (String) -> PixelSize?) throws {
@@ -62,7 +72,8 @@ struct GenerationPlan {
         if !family.takesReferenceImage, !options.images.isEmpty {
             throw CLIError.usage("\(name) takes no input picture")
         }
-        if let limit = family.referenceLimit, options.images.count > limit {
+        let limit = family.maxReferenceImages
+        if options.images.count > limit {
             throw CLIError.usage(limit == 1
                 ? "\(name) takes one input picture; FLUX.2 Klein, FLUX 3 Image Klein and Qwen-Image Edit take several"
                 : "\(name) takes at most \(limit) input pictures")
@@ -70,9 +81,26 @@ struct GenerationPlan {
         if options.lastImage != nil, !family.takesLastFrame {
             throw CLIError.usage("--last-image is for clips (LTX)")
         }
-        if options.lora != nil, !family.takesLoRAs {
+        if !options.loras.isEmpty, !family.takesLoRAs {
             throw CLIError.usage("\(family.displayName) takes no LoRA")
         }
+        if options.loras.count > ModelFamily.maxLoRAs {
+            throw CLIError.usage("at most \(ModelFamily.maxLoRAs) LoRAs go together, not \(options.loras.count)")
+        }
+        if options.strength != nil {
+            guard family.startsFromImage else {
+                throw CLIError.usage("--strength is for images that start from a picture: Z-Image Turbo, Qwen-Image and FLUX.2 Klein")
+            }
+            guard !options.images.isEmpty else { throw CLIError.usage("--strength goes with --image, the picture to start from") }
+        }
+        // FLUX.2 Klein edits its picture unless told how far from it to go; the others only start from one.
+        let starts = family.startsFromImage && !options.images.isEmpty && (options.strength != nil || !family.editsReference)
+        if starts, options.images.count > 1 { throw CLIError.usage("with --strength an image starts from one picture: give one --image") }
+        imageStrength = starts ? ((1 - (options.strength ?? Self.defaultStrength)) * 100).rounded() / 100 : nil
+        let pictures = options.images.map { pictureSize($0) ?? PixelSize(width: 0, height: 0) }
+        // Without a shape asked for, an edit, or a clip from a picture, keeps the picture's.
+        let shape = options.aspect?.ratio
+            ?? pictures.first.flatMap { $0.width > 0 && $0.height > 0 ? Double($0.width) / Double($0.height) : nil } ?? 1
 
         // Modes.
         if options.quality, !family.isLTX { throw CLIError.usage("--quality is LTX's full pipeline, for clips") }
@@ -128,18 +156,22 @@ struct GenerationPlan {
             size = PixelSize(width: 0, height: 0)
         case .video:
             if let custom = options.size {
-                size = PixelSize(width: PixelSize.snapped(Double(custom.width), multiple: 64),
-                                 height: PixelSize.snapped(Double(custom.height), multiple: 64))
+                // Any even sides: the engine makes it on LTX's grid of 64 and cuts it back (`PixelSize.ltxRenderSize`).
+                size = PixelSize(width: PixelSize.snapped(Double(custom.width), multiple: 2),
+                                 height: PixelSize.snapped(Double(custom.height), multiple: 2))
             } else {
-                // Square, as the app starts: its aspect is one setting for images and clips.
-                size = (options.aspect ?? .square).size(base: options.resolution ?? Self.defaultVideoResolution, multiple: 64)
+                let resolution = options.resolution ?? Self.defaultVideoResolution
+                guard Self.videoResolutions.contains(resolution) || PixelSize.hdVideoResolutions.contains(resolution) else {
+                    throw CLIError.usage("a clip's --resolution is \(Self.videoResolutions.lowerBound) to \(Self.videoResolutions.upperBound), or \(PixelSize.hdVideoResolutions.map(String.init).joined(separator: ", ")) (experimental), not \(resolution)")
+                }
+                size = PixelSize.clip(ratio: shape, resolution: resolution)
             }
         case .image where family.isUpscaler:
             if options.size != nil || options.aspect != nil || options.resolution != nil {
                 throw CLIError.usage("an upscale's size is the picture's times --scale")
             }
             let factor = options.upscale ?? 2
-            let result = options.images.first.flatMap(pictureSize).map { Upscale.outputSize(of: $0, factor: factor) }
+            let result = pictures.first.flatMap { $0.width > 0 ? $0 : nil }.map { Upscale.outputSize(of: $0, factor: factor) }
                 ?? PixelSize(width: Int(1024 * factor), height: Int(1024 * factor))
             if result.megapixels > Upscale.maxMegapixels {
                 throw CLIError.usage("the upscale would be \(result.width) × \(result.height), above \(format(Upscale.maxMegapixels)) MP: choose a smaller --scale")
@@ -151,9 +183,10 @@ struct GenerationPlan {
                 size = PixelSize(width: PixelSize.snapped(Double(custom.width), multiple: multiple),
                                  height: PixelSize.snapped(Double(custom.height), multiple: multiple))
             } else {
-                size = (options.aspect ?? .square).size(base: options.resolution ?? Self.defaultResolution, multiple: multiple)
+                size = PixelSize.fitting(ratio: shape, base: options.resolution ?? Self.defaultResolution, multiple: multiple)
             }
         }
+        references = starts ? 0 : ReferenceTokens.megapixels(of: pictures, family: family, imagePixels: Double(size.width * size.height))
 
         if family.media == .video {
             let fps = options.fps ?? Self.defaultFrameRate
@@ -231,6 +264,13 @@ struct GenerationPlan {
         if let negativePrompt { params["negative_prompt"] = negativePrompt }
         if let frames, family.media == .video {
             params["frames"] = frames
+            let made = size.ltxRenderSize
+            if made != size {
+                params["width"] = made.width
+                params["height"] = made.height
+                params["video_width"] = size.width
+                params["video_height"] = size.height
+            }
             params["fps"] = Double(fps ?? Self.defaultFrameRate)
         }
         if options.autoDuration, family.picksDuration { params["auto_duration"] = true }
@@ -246,7 +286,10 @@ struct GenerationPlan {
         }
         if let lyrics { params["lyrics"] = lyrics }
         if let duration { params["duration"] = duration }
-        if let lora = options.lora { params["loras"] = [["path": lora.path, "scale": lora.scale]] }
+        if let imageStrength { params["image_strength"] = imageStrength }
+        if !options.loras.isEmpty {
+            params["loras"] = options.loras.map { ["path": $0.path, "scale": $0.scale] as [String: Any] }
+        }
         if options.images.count > 1 {
             params["images"] = options.images
         } else if let image = options.images.first {
@@ -261,8 +304,10 @@ struct GenerationPlan {
     /// `heldElsewhere` is what the app's engine holds now: its last model stays loaded between
     /// jobs. Less than a gigabyte is its own setup (Metal, MLX), not a model, and is not counted.
     func memoryBlocker(memory: Double, models: [ModelDescriptor], loraGigabytes: Double = 0, heldElsewhere: Double = 0) -> String? {
-        guard let peak = MemoryEstimate.peak(model: model, size: size, frames: frames, lowMemory: lowMemory, memory: memory)
-        else { return nil }
+        func estimate(lowMemory: Bool, references: Double) -> Double? {
+            MemoryEstimate.peak(model: model, size: size, frames: frames, references: references, lowMemory: lowMemory, memory: memory)
+        }
+        guard let peak = estimate(lowMemory: lowMemory, references: references) else { return nil }
         let held = heldElsewhere >= Self.idleEngine ? heldElsewhere : 0
         let available = MemoryEstimate.available(memory: memory) - held
         let needed = peak + loraGigabytes
@@ -274,13 +319,18 @@ struct GenerationPlan {
         let quitApp = held > 0 && needed <= available + held ? "quit the Turbo MLX app (its engine keeps its last model loaded)" : nil
         let remedy: String
         if !lowMemory,
-           let saving = MemoryEstimate.peak(model: model, size: size, frames: frames, lowMemory: true, memory: memory),
+           let saving = estimate(lowMemory: true, references: references),
            saving + loraGigabytes <= available {
             remedy = "add --save-memory"
         } else if MemoryEstimate.smallestPeak(model: model, memory: memory) != nil, !fitsAtAll(model) {
             let others = models.filter { $0.family.media == model.family.media && fitsAtAll($0) }.map(\.shortID)
             remedy = quitApp ?? (others.isEmpty ? "this model needs a Mac with more memory"
                 : "choose another model (\(others.joined(separator: ", ")))")
+        } else if loraGigabytes > 0, peak <= available {
+            remedy = options.loras.count > 1 ? "use fewer LoRAs" : "generate without the LoRA"
+        } else if options.images.count > 1, references > 0,
+                  let fewer = estimate(lowMemory: lowMemory, references: 0), fewer + loraGigabytes <= available {
+            remedy = "give fewer --image"
         } else if model.family.isUpscaler {
             remedy = "choose a smaller --scale" + (quitApp.map { ", or \($0)" } ?? "")
         } else if model.family.media == .video {

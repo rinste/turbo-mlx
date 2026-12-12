@@ -16,6 +16,30 @@ nonisolated struct PixelSize: Hashable, Codable, Sendable {
     var ltxRenderSize: PixelSize {
         PixelSize(width: ((width + 63) / 64) * 64, height: ((height + 63) / 64) * 64)
     }
+
+    /// About `base`² pixels at this proportion (width over height), the way the models' aspect-ratio
+    /// buckets were built.
+    static func fitting(ratio: Double, base: Int, multiple: Int = 16) -> PixelSize {
+        let area = Double(base * base)
+        return PixelSize(width: snapped((area * ratio).squareRoot(), multiple: multiple),
+                         height: snapped((area / ratio).squareRoot(), multiple: multiple))
+    }
+
+    /// Clips, experimental: the short side, in pixels, as 1080p, 1440p and 4K are named. Far above
+    /// the sizes LTX-2 was made for, so slow, and not always as good.
+    static let hdVideoResolutions = [1080, 1440, 2160]
+
+    /// A clip's size at this proportion: about `resolution`² pixels, its sides multiples of 64, or,
+    /// for the large ones, `resolution` on the short side and the other even.
+    static func clip(ratio: Double, resolution: Int) -> PixelSize {
+        guard hdVideoResolutions.contains(resolution) else { return fitting(ratio: ratio, base: resolution, multiple: 64) }
+        let longSide = snapped(Double(resolution) * max(ratio, 1 / ratio), multiple: 2)
+        return ratio >= 1 ? PixelSize(width: longSide, height: resolution) : PixelSize(width: resolution, height: longSide)
+    }
+
+    /// Whether a clip of this size is larger than those LTX-2 is at ease with: a large resolution, or
+    /// any size of more than a megapixel.
+    var isExperimentalClip: Bool { ltxRenderSize.megapixels > 1.1 }
 }
 
 nonisolated enum AspectRatio: String, CaseIterable, Codable, Identifiable, Sendable {
@@ -50,11 +74,7 @@ nonisolated enum AspectRatio: String, CaseIterable, Codable, Identifiable, Senda
 
     /// Keeps roughly `base`² pixels, the way the model's aspect-ratio buckets were built.
     func size(base: Int, multiple: Int = 16) -> PixelSize {
-        let area = Double(base * base)
-        return PixelSize(
-            width: PixelSize.snapped((area * ratio).squareRoot(), multiple: multiple),
-            height: PixelSize.snapped((area / ratio).squareRoot(), multiple: multiple)
-        )
+        PixelSize.fitting(ratio: ratio, base: base, multiple: multiple)
     }
 }
 

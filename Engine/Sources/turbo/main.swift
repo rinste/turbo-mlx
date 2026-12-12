@@ -15,6 +15,28 @@ import TurboEngineCore
 // Unlike turbo-engine, which only runs as the sandboxed app's child, it is signed without the
 // sandbox (scripts/embed-engine.sh), so a terminal, a script or a coding agent can run it.
 
+/// The path this process was started by, links as they are.
+func launchPath() -> String {
+    var size: UInt32 = 0
+    _NSGetExecutablePath(nil, &size)
+    var buffer = [CChar](repeating: 0, count: Int(size))
+    return _NSGetExecutablePath(&buffer, &size) == 0 ? String(cString: buffer) : ""
+}
+
+/// Through a link (`turbo link` makes one on the PATH), the same process starts again by its real
+/// path: MLX looks for its Metal library from the path the process was started by, and beside the
+/// link there is none, so the first generation stopped the process.
+func startByRealPath() {
+    let path = launchPath()
+    guard !path.isEmpty, let resolved = realpath(path, nil) else { return }
+    defer { free(resolved) }
+    guard String(cString: resolved) != path else { return }
+    var arguments: [UnsafeMutablePointer<CChar>?] = [strdup(resolved)] + CommandLine.arguments.dropFirst().map { strdup($0) } + [nil]
+    execv(resolved, &arguments)
+    // Still here: it could not start again, and goes on as it is.
+}
+
+startByRealPath()
 setvbuf(stdout, nil, _IOLBF, 0)
 signal(SIGPIPE, SIG_IGN)
 // As turbo-engine's main.swift: one frame per Winograd step keeps a clip's decode at 18 GB, not 30.
@@ -98,10 +120,10 @@ final class InProcessEngine: GenerationBackend {
         return String(cString: buffer)
     }
 
-    /// mlx-swift's Metal library, where MLX looks for it: next to the binary (a build folder), or
-    /// in the app's Contents/Resources (turbo in Contents/MacOS, linked from the PATH or not).
+    /// mlx-swift's Metal library, where MLX looks for it: from the path the process was started by
+    /// (`startByRealPath`), next to the binary (a build folder), or in the app's Contents/Resources.
     static func metalLibrary() -> String? {
-        let binary = URL(fileURLWithPath: TurboCLI.executablePath).deletingLastPathComponent()
+        let binary = URL(fileURLWithPath: launchPath()).deletingLastPathComponent()
         let candidates = [binary, binary.deletingLastPathComponent().appending(path: "Resources"), Bundle.main.resourceURL].compactMap(\.self)
         return candidates.map { $0.appending(path: "mlx-swift_Cmlx.bundle") }
             .first { FileManager.default.fileExists(atPath: $0.path) }?.path

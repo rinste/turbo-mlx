@@ -92,28 +92,86 @@ import Testing
         for id in ["mflux-community/qwen-image-edit-2511-mflux-q4", "numz/SeedVR2_comfyUI", "ddalcu/Idol-MLX-Serve-8bit"] {
             #expect(throws: CLIError.self, "\(id)") { try plan(id) }
         }
-        #expect(throws: CLIError.self) { try plan("mflux-community/z-image-turbo-mflux-q4") { $0.images = ["/in/a.png"] } }
+        #expect(throws: CLIError.self) { try plan("joeynyc/Ming-Image-0.1-Design-mflux-q8-te5") { $0.images = ["/in/a.png"] } }
         #expect(throws: CLIError.self) { try plan("mflux-community/z-image-turbo-mflux-q4") { $0.prompt = nil } }
     }
 
     @Test func aLoRAOnlyOnTheFamiliesThatTakeOne() throws {
-        let lora = try plan("mflux-community/z-image-turbo-mflux-q4") { $0.lora = LoRAOption(path: "/l/style.safetensors", scale: 0.7) }
+        let lora = try plan("mflux-community/z-image-turbo-mflux-q4") { $0.loras = [LoRAOption(path: "/l/style.safetensors", scale: 0.7)] }
         let loras = lora.request(seed: 1, output: output, modelPath: path, textEncoderPath: nil).params["loras"] as? [[String: Any]]
         #expect(loras?.first?["path"] as? String == "/l/style.safetensors")
         #expect(loras?.first?["scale"] as? Double == 0.7)
         #expect(throws: CLIError.self) {
-            try plan("joeynyc/Ming-Image-0.1-Design-mflux-q8-te5") { $0.lora = LoRAOption(path: "/l/style.safetensors", scale: 1) }
+            try plan("joeynyc/Ming-Image-0.1-Design-mflux-q8-te5") { $0.loras = [LoRAOption(path: "/l/style.safetensors", scale: 1)] }
         }
     }
 
+    /// Three at most go together, as in the app (ModelFamily.maxLoRAs), in the order given.
+    @Test func upToThreeLoRAsGoTogether() throws {
+        let some = (1...4).map { LoRAOption(path: "/l/\($0).safetensors", scale: Double($0) / 4) }
+        let three = try plan("mflux-community/z-image-turbo-mflux-q4") { $0.loras = Array(some.prefix(3)) }
+        let sent = three.request(seed: 1, output: output, modelPath: path, textEncoderPath: nil).params["loras"] as? [[String: Any]]
+        #expect(sent?.compactMap { $0["path"] as? String } == ["/l/1.safetensors", "/l/2.safetensors", "/l/3.safetensors"])
+        #expect(sent?.compactMap { $0["scale"] as? Double } == [0.25, 0.5, 0.75])
+        #expect(throws: CLIError.self) { try self.plan("mflux-community/z-image-turbo-mflux-q4") { $0.loras = some } }
+    }
+
+    /// Z-Image and Qwen-Image start from the picture; FLUX.2 Klein edits it unless given a strength
+    /// (GenerationSettings.startsFromImage). The engine takes the part kept.
+    @Test func anImageStartsFromAPictureByItsStrength() throws {
+        func params(_ id: String, _ configure: (inout GenerateOptions) -> Void) throws -> [String: Any] {
+            try plan(id, configure).request(seed: 1, output: output, modelPath: path, textEncoderPath: nil).params
+        }
+        let zImage = try params("mflux-community/z-image-turbo-mflux-q4") { $0.images = ["/in/a.png"] }
+        #expect(zImage["image"] as? String == "/in/a.png")
+        #expect(zImage["image_strength"] as? Double == 0.25)
+        #expect(try params("mflux-community/z-image-turbo-mflux-q4") { $0.images = ["/in/a.png"]; $0.strength = 0.3 }["image_strength"] as? Double == 0.7)
+        #expect(try params("mflux-community/flux2-klein-4b-mflux-q4") { $0.images = ["/in/a.png"] }["image_strength"] == nil)
+        #expect(try params("mflux-community/flux2-klein-4b-mflux-q4") { $0.images = ["/in/a.png"]; $0.strength = 0.5 }["image_strength"] as? Double == 0.5)
+        #expect(throws: CLIError.self) { try self.plan("mflux-community/z-image-turbo-mflux-q4") { $0.strength = 0.5 } }
+        #expect(throws: CLIError.self) { try self.plan("black-forest-labs/flux-3-image-klein") { $0.images = ["/in/a.png"]; $0.strength = 0.5 } }
+        #expect(throws: CLIError.self) {
+            try self.plan("mflux-community/flux2-klein-4b-mflux-q4") { $0.images = ["/in/a.png", "/in/b.png"]; $0.strength = 0.5 }
+        }
+    }
+
+    /// Without a size or an aspect, an edit and a clip keep their picture's shape (1000 × 800 here).
+    @Test func theShapeIsThePicturesUnlessAsked() throws {
+        let klein = "mflux-community/flux2-klein-4b-mflux-q4"
+        #expect(try plan(klein).size == PixelSize(width: 1024, height: 1024))
+        #expect(try plan(klein) { $0.images = ["/in/a.png"] }.size == PixelSize.fitting(ratio: 1.25, base: 1024))
+        #expect(try plan(klein) { $0.images = ["/in/a.png"]; $0.aspect = .square }.size == PixelSize(width: 1024, height: 1024))
+        #expect(try plan(klein) { $0.images = ["/in/a.png"]; $0.size = PixelSize(width: 512, height: 768) }.size == PixelSize(width: 512, height: 768))
+        #expect(try plan("dgrauet/ltx-2.5-mlx-q4") { $0.images = ["/in/a.png"] }.size == PixelSize(width: 704, height: 576))
+    }
+
+    /// 1080p, 1440p and 4K name the short side; LTX makes the clip on its grid of 64 and the engine
+    /// cuts it back, as the app asks it to (WorkerCommand.params).
+    @Test func aLargeClipIsMadeOnTheGridAndCutBack() throws {
+        func params(_ configure: (inout GenerateOptions) -> Void) throws -> [String: Any] {
+            try plan("dgrauet/ltx-2.5-mlx-q4", configure).request(seed: 1, output: output, modelPath: path, textEncoderPath: nil).params
+        }
+        let hd = try params { $0.resolution = 1080; $0.aspect = .landscape16x9; $0.duration = 1 }
+        #expect([hd["width"], hd["height"], hd["video_width"], hd["video_height"]].compactMap { $0 as? Int } == [1920, 1088, 1920, 1080])
+        let tall = try params { $0.resolution = 2160; $0.aspect = .portrait9x16; $0.duration = 1 }
+        #expect([tall["video_width"], tall["video_height"]].compactMap { $0 as? Int } == [2160, 3840])
+        let custom = try params { $0.size = PixelSize(width: 700, height: 500) }
+        #expect([custom["width"], custom["height"], custom["video_width"], custom["video_height"]].compactMap { $0 as? Int } == [704, 512, 700, 500])
+        let usual = try params { $0.resolution = 768; $0.aspect = .landscape16x9 }
+        #expect(usual["video_width"] == nil)
+        #expect(try plan("dgrauet/ltx-2.5-mlx-q4") { $0.resolution = 1080; $0.duration = 1 }.size.isExperimentalClip)
+        #expect(throws: CLIError.self) { try self.plan("dgrauet/ltx-2.5-mlx-q4") { $0.resolution = 1200 } }
+    }
+
     @Test func aClipHas8kPlus1FramesSidesOf64AndItsTextEncoder() throws {
-        let plan = try plan("dgrauet/ltx-2.3-mlx-q4") { $0.duration = 5; $0.fps = 24; $0.images = ["/in/first.png"]; $0.lastImage = "/in/last.png" }
+        let plan = try plan("dgrauet/ltx-2.3-mlx-q4") {
+            $0.duration = 5; $0.fps = 24; $0.aspect = .square; $0.images = ["/in/first.png"]; $0.lastImage = "/in/last.png"
+        }
         let request = plan.request(seed: 3, output: URL(fileURLWithPath: "/out/a.mp4"), modelPath: path,
                                    textEncoderPath: URL(fileURLWithPath: "/models/gemma"))
         #expect(request.params["frames"] as? Int == 121)
         #expect(request.params["fps"] as? Double == 24)
-        #expect(request.params["width"] as? Int == 640 * 1 / 1 - (640 % 64))
-        #expect((request.params["width"] as? Int ?? 1) % 64 == 0)
+        #expect(request.params["width"] as? Int == 640)
         #expect(request.params["image"] as? String == "/in/first.png")
         #expect(request.params["last_image"] as? String == "/in/last.png")
         #expect(request.params["steps"] as? Int == 8)
@@ -155,8 +213,8 @@ import Testing
         #expect(throws: CLIError.self) { try plan("mlx-community/MiniMax-Music3-4bit") { $0.prompt = nil; $0.instrumental = true } }
     }
 
-    /// FLUX 3 reads up to ten references (Flux3References.maxReferences); FLUX.2 Klein and
-    /// Qwen-Image Edit several too; the rest one.
+    /// FLUX 3 reads up to ten references, FLUX.2 Klein four, Qwen-Image Edit three
+    /// (ModelFamily.maxReferenceImages); the rest one.
     @Test func severalReferencesWhereTheEngineReadsThem() throws {
         let three = ["/in/a.png", "/in/b.png", "/in/c.png"]
         _ = try plan("black-forest-labs/flux-3-image-klein") { $0.images = three }
@@ -164,6 +222,8 @@ import Testing
             try self.plan("black-forest-labs/flux-3-image-klein") { $0.images = (0..<11).map { "/in/\($0).png" } }
         }
         #expect(throws: CLIError.self) { try self.plan("mlx-community/SenseNova-U1.5-8B-MoT-8step-4bit") { $0.images = three } }
+        _ = try plan("mflux-community/flux2-klein-4b-mflux-q4") { $0.images = three }
+        #expect(throws: CLIError.self) { try self.plan("mflux-community/flux2-klein-4b-mflux-q4") { $0.images = three + three } }
     }
 
     /// Guidance goes from 1 to 7, as the app's slider (GenerationSettings.guidanceRange).
@@ -282,6 +342,26 @@ import Testing
         let plan = try GenerationPlan(options: options, model: qwen, memory: 64, pictureSize: { _ in nil })
         let blocker = plan.memoryBlocker(memory: 64, models: ModelCatalog.builtIn, heldElsewhere: 30)
         #expect(blocker?.contains("--save-memory") == true)
+    }
+
+    /// A picture's tokens go through every pass: ten of them weigh on a Mac the image alone fits.
+    @Test func referencePicturesAndLoRAsWeighOnTheMemory() throws {
+        let klein = catalogModel("mflux-community/flux2-klein-4b-mflux-q4")
+        var options = GenerateOptions(model: klein.id)
+        options.prompt = "x"
+        options.size = PixelSize(width: 512, height: 512)
+        options.images = (1...4).map { "/in/\($0).png" }
+        let plan = try GenerationPlan(options: options, model: klein, memory: 16, pictureSize: { _ in PixelSize(width: 2048, height: 2048) })
+        #expect(abs(plan.references - 4 * 1.048576) < 0.001)
+        let alone = try #require(MemoryEstimate.peak(model: klein, size: plan.size, frames: nil, lowMemory: true))
+        // Room for the image alone, not for its pictures.
+        let memory = alone + 2.5 + 0.1
+        #expect(plan.memoryBlocker(memory: memory, models: ModelCatalog.builtIn)?.contains("fewer --image") == true)
+        options.images = []
+        options.loras = [LoRAOption(path: "/l/a", scale: 1), LoRAOption(path: "/l/b", scale: 1)]
+        let styled = try GenerationPlan(options: options, model: klein, memory: 16, pictureSize: { _ in nil })
+        #expect(styled.memoryBlocker(memory: memory, models: ModelCatalog.builtIn) == nil)
+        #expect(styled.memoryBlocker(memory: memory, models: ModelCatalog.builtIn, loraGigabytes: 1)?.contains("fewer LoRAs") == true)
     }
 
     @Test func aModelNoSizeFitsSaysSo() throws {

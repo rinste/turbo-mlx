@@ -23,7 +23,7 @@ import Testing
         #expect(options.count == 3)
         #expect(options.images == ["a.png", "b.png"])
         #expect(options.lastImage == "end.png")
-        #expect(options.lora == LoRAOption(path: "style.safetensors", scale: 0.8))
+        #expect(options.loras == [LoRAOption(path: "style.safetensors", scale: 0.8)])
         #expect(options.duration == 5)
         #expect(options.fps == 25)
         #expect(options.saveMemory == true)
@@ -114,5 +114,26 @@ import Testing
             #expect(help.contains("turbo \(command)"), "\(command)")
             #expect(help.lowercased().contains("example"), "\(command)")
         }
+    }
+
+    /// Each --lora is followed by its own scale; one alone takes it from either side.
+    @Test func everyLoRAHasItsScale() throws {
+        func loras(_ words: [String]) throws -> [LoRAOption] {
+            guard case .generate(let options) = try Arguments.parse(["generate", "m", "p"] + words).command else { return [] }
+            return options.loras
+        }
+        #expect(try loras(["--lora", "a", "--lora-scale", "0.8", "--lora", "b", "--lora", "c", "--lora-scale", "0.5"])
+            == [LoRAOption(path: "a", scale: 0.8), LoRAOption(path: "b", scale: 1), LoRAOption(path: "c", scale: 0.5)])
+        #expect(try loras(["--lora-scale", "0.6", "--lora", "a", "--lora", "b"]) == [LoRAOption(path: "a", scale: 0.6), LoRAOption(path: "b", scale: 1)])
+        #expect(throws: CLIError.self) { try loras(["--lora-scale", "0.6"]) }
+    }
+
+    @Test func strengthIsWithinTheAppsRange() throws {
+        guard case .generate(let options) = try Arguments.parse(["generate", "m", "p", "--image", "a.png", "--strength", "0.4"]).command else {
+            Issue.record("not a generation")
+            return
+        }
+        #expect(options.strength == 0.4)
+        #expect(throws: CLIError.self) { try Arguments.parse(["generate", "m", "p", "--image", "a.png", "--strength", "1.5"]) }
     }
 }

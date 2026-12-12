@@ -22,7 +22,10 @@ struct GenerateOptions: Equatable, Sendable {
     /// frame, the picture to upscale or to make a 3D object of.
     var images: [String] = []
     var lastImage: String?
-    var lora: LoRAOption?
+    /// Applied together, in order.
+    var loras: [LoRAOption] = []
+    /// Image to image: how far the image may go from the picture it starts from (`--strength`).
+    var strength: Double?
     /// Seconds: a clip's, a song's (its longest) or a sound effect's.
     var duration: Double?
     var fps: Int?
@@ -158,7 +161,8 @@ enum Arguments {
     private static func generate(_ words: [String]) throws -> GenerateOptions {
         var reader = Reader(words, command: "generate")
         var options = GenerateOptions(model: "")
-        var loraScale: Double?
+        // A --lora-scale before the first --lora is that one's.
+        var firstScale: Double?
         while let option = try reader.nextOption() {
             if try readShared(option, into: &options, reader: &reader) { continue }
             switch option {
@@ -177,8 +181,12 @@ enum Arguments {
             case "--count", "-n": options.count = try reader.integer(option, in: 1...100)
             case "--image", "-i": options.images.append(try reader.value(option))
             case "--last-image": options.lastImage = try reader.value(option)
-            case "--lora": options.lora = LoRAOption(path: try reader.value(option), scale: options.lora?.scale ?? 1)
-            case "--lora-scale": loraScale = try reader.number(option, in: -4...4)
+            case "--strength": options.strength = try reader.number(option, in: GenerationPlan.strengthRange)
+            case "--lora":
+                options.loras.append(LoRAOption(path: try reader.value(option), scale: options.loras.isEmpty ? firstScale ?? 1 : 1))
+            case "--lora-scale":
+                let scale = try reader.number(option, in: -4...4)
+                if options.loras.isEmpty { firstScale = scale } else { options.loras[options.loras.count - 1].scale = scale }
             case "--duration": options.duration = try reader.number(option, in: 0.1...3600)
             case "--fps": options.fps = try reader.integer(option, in: 1...120)
             case "--auto-duration": options.autoDuration = true
@@ -206,10 +214,7 @@ enum Arguments {
             options.prompt = reader.positionals[1]
         }
         try reader.expectPositionals(2)
-        if let loraScale {
-            guard options.lora != nil else { throw CLIError.usage("--lora-scale goes with --lora") }
-            options.lora?.scale = loraScale
-        }
+        guard firstScale == nil || !options.loras.isEmpty else { throw CLIError.usage("--lora-scale goes with --lora") }
         try check(options)
         return options
     }
@@ -419,12 +424,17 @@ extension Arguments {
               --negative TEXT          what to avoid (models with guidance, above 1)
               --steps N  --guidance X  --seed N  --count N (consecutive seeds)
             Size (images, clips):
-              --size WxH | --aspect 16:9 [--resolution 1024]
+              --size WxH | --aspect 16:9 [--resolution 1024]  (default: the shape of --image, else
+                                       a square). Clips: --resolution 1080, 1440 or 2160 is their
+                                       short side, experimental and very slow: start from 1 second
             Inputs:
-              --image FILE             picture to edit, a clip's first frame, to upscale or make
-                                       a 3D object of (repeat for several references)
+              --image FILE             picture to edit, to start from, a clip's first frame, to
+                                       upscale or make a 3D object of (repeat for several references)
+              --strength X             an image that starts from --image: how far it may go from it,
+                                       0.05 to 0.95 (0.75 unless given). Z-Image and Qwen-Image;
+                                       FLUX.2 Klein, which edits the picture without it
               --last-image FILE        a clip's last frame (LTX)
-              --lora FILE [--lora-scale X]
+              --lora FILE [--lora-scale X]  (up to 3, each --lora followed by its own scale)
             Clips, songs, sound effects, 3D:
               --duration SECONDS  --fps 24|25|30  --auto-duration (LTX-2.5)  --quality (LTX)
               --lyrics TEXT | --lyrics-file FILE | --instrumental (MiniMax-Music3)
