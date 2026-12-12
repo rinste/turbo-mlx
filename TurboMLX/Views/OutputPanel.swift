@@ -461,6 +461,10 @@ private struct ItemInfoBar: View {
                         let pictures = item.request.referenceImages.count
                         if pictures > 1 {
                             MetadataChip(systemImage: "photo.stack", text: "From \(pictures) images", help: "Made from \(pictures) reference images")
+                        } else if let kept = item.request.imageStrength, pictures == 1 {
+                            // Image to image: how much of the picture could change, as it was asked.
+                            MetadataChip(systemImage: "photo", text: "From an image, \(Int(((1 - kept) * 100).rounded()))% changed",
+                                         help: "Started from a reference image, keeping \(Int((kept * 100).rounded()))% of it (image strength \(kept.formatted()))")
                         } else if pictures == 1 {
                             MetadataChip(systemImage: "photo", text: "From an image",
                                          help: item.kind == .video ? "The clip started from a reference image"
@@ -544,7 +548,10 @@ struct HistoryItemMenu: View {
     var body: some View {
         if let selected = app.selectedModel, selected.family.takesReferenceImage, !selected.family.isUpscaler, item.kind != .model3D,
            item.kind != .audio {
-            Button(selected.family.takesLastFrame ? "Use as First Frame" : "Use as Reference Image") { app.useAsReference(item) }
+            Button(selected.family.takesLastFrame ? "Use as First Frame"
+                   : app.settings.startsFromImage(for: selected.family) ? "Use as Starting Image" : "Use as Reference Image") {
+                app.useAsReference(item)
+            }
             if selected.family.takesLastFrame {
                 Button("Use as Last Frame") { app.useAsReference(item, lastFrame: true) }
             }
