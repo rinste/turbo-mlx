@@ -419,6 +419,16 @@ nonisolated enum ObjectMode: String, Codable, CaseIterable, Identifiable, Sendab
     }
 }
 
+/// Where a reference picture goes in the frame of the image made from it.
+nonisolated enum ReferenceFit {
+    /// In its own proportions, all of it: an edit, which reads it apart from the image's frame.
+    case whole
+    /// To the image's proportions: the picture an image starts from, or the one upscaled.
+    case stretched
+    /// In its own proportions, over the whole frame, cut at its middle.
+    case filled
+}
+
 /// Everything the backend needs for one image.
 nonisolated struct GenerationRequest: Codable, Hashable, Sendable {
     var prompt: String
@@ -480,6 +490,13 @@ nonisolated struct GenerationRequest: Codable, Hashable, Sendable {
         let factor = upscale.rounded() == upscale ? "\(Int(upscale))" : upscale.formatted(.number.precision(.fractionLength(1)))
         let softened = (softness ?? 0) > 0 ? ", softened \(Int(((softness ?? 0) * 100).rounded()))%" : ""
         return "Upscaled \(factor)×\(softened)"
+    }
+
+    /// How the first reference picture went into the image's frame when their proportions differ.
+    var referenceFit: ReferenceFit {
+        // Draw Things wants it at the image's size (`DrawThings.picture`).
+        if strength != nil { return .filled }
+        return imageStrength != nil || upscale != nil ? .stretched : .whole
     }
 
     /// The steps the engine runs: an image that starts from a picture skips the first ones.

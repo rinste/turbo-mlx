@@ -67,6 +67,8 @@ struct ZoomableImage: NSViewRepresentable {
     let zoom: ImageZoom
     /// The picture the image was made from, to compare it with; nil shows the image alone.
     var original: URL?
+    /// How the original went into the image's frame.
+    var originalFit = ReferenceFit.whole
     /// Called on every click in the viewer, before the viewer handles it.
     var onMouseDown: () -> Void = {}
 
@@ -83,6 +85,7 @@ struct ZoomableImage: NSViewRepresentable {
 
     func updateNSView(_ view: ZoomingScrollView, context: Context) {
         view.onMouseDown = onMouseDown
+        view.originalFit = originalFit
         view.original = original
     }
 }
@@ -96,6 +99,10 @@ final class ZoomingScrollView: NSScrollView, NSDraggingSource {
     /// The picture compared with the image, nil when not comparing.
     var original: URL? {
         didSet { if original != oldValue { loadOriginal() } }
+    }
+    var originalFit: ReferenceFit {
+        get { canvas.originalFit }
+        set { canvas.originalFit = newValue }
     }
 
     /// Space around a fitted image.
@@ -404,6 +411,10 @@ private final class ImageCanvas: NSView {
         }
     }
 
+    var originalFit = ReferenceFit.whole {
+        didSet { if originalFit != oldValue { updateComparison() } }
+    }
+
     /// Where the divider is across the part of the image in view, from 0 at its left to 1 at its
     /// right: zoomed in, it stays in place on the screen while the image moves under it, so the
     /// detail zoomed into always has a before and an after.
@@ -494,7 +505,7 @@ private final class ImageCanvas: NSView {
         guard let original else { return }
         let x = dividerX
         let visible = visiblePart
-        let frame = Self.frame(of: original.size, in: bounds)
+        let frame = Self.frame(of: original.size, in: bounds, fit: originalFit)
         let width = ComparisonDivider.width / magnification
         withoutAnimation {
             beforeLayer.frame = CGRect(x: 0, y: 0, width: x, height: bounds.height)
@@ -507,19 +518,20 @@ private final class ImageCanvas: NSView {
         window?.invalidateCursorRects(for: divider)
     }
 
-    /// Where the original goes in the image's frame. In the image's proportions, give or take the
-    /// rounding of the sides, it fills the frame: that is how SeedVR2 reads the picture it
-    /// upscales (resized to exactly the result's size), so each detail sits over its upscaled
-    /// self. When an edit changed the format, the model read the picture in its own proportions;
-    /// stretched to the image's, it would look distorted, and cropped it would lose what the edit
-    /// may have kept, so it is fitted in the frame instead, whole and centered, the stage's gray
-    /// around it.
-    private static func frame(of size: CGSize, in frame: CGRect) -> CGRect {
-        guard size.width > 0, size.height > 0 else { return frame }
-        let scale = min(frame.width / size.width, frame.height / size.height)
+    /// Where the original goes in the image's frame: as the model read it, so each detail sits over
+    /// what became of it. In the image's proportions, give or take the rounding of the sides, it
+    /// fills the frame; so does the picture an image started from, or the one SeedVR2 upscaled, both
+    /// resized to exactly the image's size. When an edit changed the format, the model read the
+    /// picture in its own proportions; stretched to the image's, it would look distorted, and cropped
+    /// it would lose what the edit may have kept, so it is fitted in the frame instead, whole and
+    /// centered, the stage's gray around it.
+    private static func frame(of size: CGSize, in frame: CGRect, fit: ReferenceFit) -> CGRect {
+        guard fit != .stretched, size.width > 0, size.height > 0 else { return frame }
+        let scales = (frame.width / size.width, frame.height / size.height)
+        let scale = fit == .filled ? max(scales.0, scales.1) : min(scales.0, scales.1)
         let fitted = CGSize(width: size.width * scale, height: size.height * scale)
         // Sides rounded to multiples of 16 change the proportions by about 1% at most.
-        guard fitted.width < frame.width * 0.98 || fitted.height < frame.height * 0.98 else { return frame }
+        guard fit == .filled || fitted.width < frame.width * 0.98 || fitted.height < frame.height * 0.98 else { return frame }
         return CGRect(x: frame.midX - fitted.width / 2, y: frame.midY - fitted.height / 2,
                       width: fitted.width, height: fitted.height)
     }

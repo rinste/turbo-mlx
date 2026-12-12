@@ -383,6 +383,7 @@ private struct ImageStage: View {
             showsCheckerboard: item.request.transparentBackground,
             zoom: zoom,
             original: isComparing ? original : nil,
+            originalFit: item.request.referenceFit,
             onMouseDown: onClick
         )
         .contextMenu { HistoryItemMenu(item: item) }
@@ -405,8 +406,8 @@ private struct ImageStage: View {
         .focusedSceneValue(\.imageComparison, original == nil ? nil : $isComparing)
     }
 
-    /// The picture an edit or an upscale was made from, while its file is still in the references
-    /// folder; nil for an image made from a prompt alone.
+    /// The picture the image was made from, the first when there were several, while its file is
+    /// still in the references folder; nil for an image made from a prompt alone.
     private var original: URL? {
         guard item.kind == .image, let name = item.request.referenceImage else { return nil }
         let url = HistoryStore.referenceURL(name)
