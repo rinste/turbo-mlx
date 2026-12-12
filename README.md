@@ -107,6 +107,7 @@ models want more, see the table) and room on the disk for the models you pick.
   the LoRAs selected in Draw Things apply. When it
   runs on this Mac and the Mac has less than 64 GB, the app first frees the memory its own
   model holds.
+- **Settings → General** sets the look of the app: dark, as it starts, light, or the same as macOS.
 - **Settings → Apps** shows whether LM Studio and Draw Things answer, and sets their addresses
   (another Mac of the network works too), LM Studio's API token and Draw Things' shared secret,
   kept in the keychain.

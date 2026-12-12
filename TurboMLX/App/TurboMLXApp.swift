@@ -15,6 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Writing to a worker that just died must fail with an error, not kill the app.
         signal(SIGPIPE, SIG_IGN)
+        // Before the windows open, so none shows in the other appearance first.
+        AppAppearance.current.apply()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

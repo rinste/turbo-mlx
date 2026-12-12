@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The tabs of the Settings window, remembered between openings; a button elsewhere opens it at one.
 enum SettingsTab: String {
-    case engine, models, apps, agents, history, about
+    case general, engine, models, apps, agents, history, about
 
     static let key = "settingsTab"
 

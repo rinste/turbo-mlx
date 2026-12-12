@@ -1,10 +1,11 @@
 import SwiftUI
 
 struct SettingsView: View {
-    @AppStorage(SettingsTab.key) private var tab = SettingsTab.engine
+    @AppStorage(SettingsTab.key) private var tab = SettingsTab.general
 
     var body: some View {
         TabView(selection: $tab) {
+            Tab("General", systemImage: "gearshape", value: SettingsTab.general) { GeneralSettings() }
             Tab("Engine", systemImage: "cpu", value: SettingsTab.engine) { EngineSettings() }
             Tab("Models", systemImage: "square.stack.3d.up", value: SettingsTab.models) { ModelsSettings() }
             Tab("Apps", systemImage: "app.connected.to.app.below.fill", value: SettingsTab.apps) { AppsSettings() }
@@ -15,6 +16,21 @@ struct SettingsView: View {
             Tab("About", systemImage: "info.circle", value: SettingsTab.about) { AboutSettings() }
         }
         .frame(width: 560, height: 440)
+    }
+}
+
+private struct GeneralSettings: View {
+    @AppStorage(AppAppearance.key) private var appearance = AppAppearance.dark
+
+    var body: some View {
+        Form {
+            Picker("Appearance", selection: $appearance) {
+                ForEach(AppAppearance.allCases) { Text($0.name).tag($0) }
+            }
+            .pickerStyle(.segmented)
+        }
+        .formStyle(.grouped)
+        .onChange(of: appearance) { appearance.apply() }
     }
 }
 
