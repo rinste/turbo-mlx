@@ -135,6 +135,8 @@ nonisolated final class HubDownloader: Sendable {
                 let lfs = entry["lfs"] as? [String: Any]
                 let size = ((lfs?["size"] as? NSNumber) ?? (entry["size"] as? NSNumber))?.int64Value ?? 0
                 guard let etag = (lfs?["oid"] as? String) ?? (entry["oid"] as? String) else { continue }
+                // A gated repository's ids are asterisks until the account has accepted its terms.
+                if !etag.isEmpty, etag.allSatisfy({ $0 == "*" }) { throw DownloadError.http(token == nil ? 401 : 403, repo) }
                 // Both end up in local paths: refuse anything that could leave the repository's folder.
                 guard Self.isSafeRelativePath(path), Self.isHexID(etag) else { throw DownloadError.malformedListing }
                 files.append(RemoteFile(path: path, size: size, etag: etag))
@@ -259,8 +261,15 @@ nonisolated final class HubDownloader: Sendable {
         let destination = blobs.appending(path: file.etag)
         let partial = blobs.appending(path: file.etag + ".incomplete")
         var offset = Int64((try? partial.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        if offset == file.size, offset > 0, try Self.matchesChecksum(partial, etag: file.etag, size: file.size) {
+            // Everything arrived last time, but the app was closed while it checked the file.
+            counter.add(offset)
+            if fileManager.fileExists(atPath: destination.path) { try fileManager.removeItem(at: destination) }
+            try fileManager.moveItem(at: partial, to: destination)
+            return
+        }
         if offset >= file.size {
-            // Everything arrived last time but the file was not renamed: fetch it again cleanly.
+            // Not the file the hub names: fetch it again cleanly.
             offset = 0
             try? fileManager.removeItem(at: partial)
         }
@@ -308,7 +317,12 @@ nonisolated final class HubDownloader: Sendable {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         func digest<H: HashFunction>(_ hash: inout H) throws -> String {
-            while let chunk = try handle.read(upToCount: 8 << 20), !chunk.isEmpty { hash.update(data: chunk) }
+            // Each chunk is freed before the next: without the pool a file of 11 GB takes 11 GB of memory.
+            while try autoreleasepool(invoking: {
+                guard let chunk = try handle.read(upToCount: 8 << 20), !chunk.isEmpty else { return false }
+                hash.update(data: chunk)
+                return true
+            }) {}
             return hash.finalize().map { String(format: "%02x", $0) }.joined()
         }
         switch expected.count {

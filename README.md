@@ -440,7 +440,8 @@ SwiftUI ── JSON lines (stdin/stdout) ──▶ turbo-engine serve ──▶ 
   `Models/ModelCatalog.swift`), so a change upstream never reaches the app untested: move a
   revision forward only after generating with the model at the new commit. An interrupted
   download resumes; a transfer the network cuts off is tried again for about two minutes before
-  the download fails; the Mac stays awake while a download or the generation queue runs
+  the download fails; each file is checked against its checksum on the hub, and deleted if it
+  differs; the Mac stays awake while a download or the generation queue runs
   (`Services/KeepAwake.swift`). A download first checks the disk has room for what is still
   missing, and fails aloud when the files that arrived are not a complete model. No engine is
   needed to download. A gated or private repository uses the token the Hugging Face CLI saved
