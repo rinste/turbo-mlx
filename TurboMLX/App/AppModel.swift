@@ -214,7 +214,7 @@ final class AppModel {
         historyOrder = .custom
     }
 
-    /// Stars the item or takes its star away: its menu, the star under its thumbnail and the viewer's, ⌘D.
+    /// Stars the item or takes its star away: its menu, its star in the strip, the toolbar's, ⌘D.
     func toggleFavorite(_ item: HistoryItem) {
         history.toggleFavorite(item.id)
     }
