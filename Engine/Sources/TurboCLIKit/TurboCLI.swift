@@ -8,7 +8,7 @@ import ImageIO
 /// (ExitCode).
 public enum TurboCLI {
     /// The app's version (MARKETING_VERSION): the tool ships inside it.
-    public static let version = "1.11"
+    public static let version = "1.12"
 
     /// This binary's real path, links resolved.
     public static var executablePath: String { CLIEnvironment.executable() }
