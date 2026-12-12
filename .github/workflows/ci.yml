@@ -120,6 +120,13 @@ jobs:
           restore-keys: |
             engine-${{ runner.os }}-${{ hashFiles('Engine/Package.resolved') }}-
 
+      # A cached build plan names the Metal toolchain by the path it was mounted at on the runner
+      # that made it; on another runner that path is gone, and a build with nothing else to plan
+      # anew stops at "unable to spawn process". Without its plans the build makes new ones and
+      # still reuses what was compiled.
+      - name: Forget the build plans of the runner that made the cache
+        run: rm -rf build/engine/Build/Intermediates.noindex/XCBuildData/*.xcbuilddata
+
       - name: Engine package tests (turbo's logic, the catalog against the engine, the skill's examples)
         working-directory: Engine
         run: swift test --parallel
