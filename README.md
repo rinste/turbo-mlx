@@ -19,7 +19,6 @@ prompts and pictures never leave it.
 - **LTX-2.5 picks the length of the clip.** *Duration from the prompt* now works: the model's
   download left out a file it needs, so clips came out at the longest length set. If you already
   have LTX-2.5, the button downloads that file alone (3.8 MB) before the first such clip.
-- ***What's New* is part of the app**, and reads nothing from the network.
 
 ### New in 1.12
 
