@@ -5,7 +5,8 @@ import Foundation
 /// Turbo MLX › What's New… opens it at any time.
 ///
 /// At each release: the version going out in `version`, and what is new in it in `items`, a few of
-/// them, a line or two each, naming only what can be done from the app's windows. A release that
+/// them, a line or two each, naming only what can be done from the app's windows; in `earlier`, the
+/// release before, or nil: all of it together fits the main window at its smallest. A release that
 /// leaves them as they were opens no sheet to those who have seen them; scripts/release.sh says so
 /// before it builds.
 enum News {
@@ -16,24 +17,30 @@ enum News {
         let text: String
     }
 
-    static let version = "1.12"
+    static let version = "1.13"
 
     static let items = [
-        Item(symbol: "point.3.connected.trianglepath.dotted", title: "AI assistants can use the app",
-             text: "Turn on Claude, Codex, Cursor, Windsurf or Gemini CLI in Settings › Agents, then ask for images, clips, songs, sounds or 3D objects. What they make lands in your history."),
-        Item(symbol: "textformat", title: "Ideogram 4.6",
-             text: "Posters, logos and signs whose words come out right, and edits that leave the rest of a picture exactly as it was."),
-        Item(symbol: "app.connected.to.app.below.fill", title: "LM Studio and Draw Things",
-             text: "LM Studio writes a full prompt from a few words, Draw Things makes the image. Connect them in Settings › Apps."),
-        Item(symbol: "photo.on.rectangle.angled", title: "Start from a picture",
-             text: "With Z-Image Turbo, Qwen-Image and FLUX.2 Klein a new image can keep the layout and colors of a Starting Image. Change sets how far it may move away."),
-        Item(symbol: "text.below.photo", title: "A prompt from a picture",
-             text: "Describe, next to a reference image or in the menu of an image in the history, writes the prompt that would make that picture again."),
-        Item(symbol: "square.stack.3d.up", title: "Up to three LoRAs together",
-             text: "A person and a style for instance, each with its own strength. MOSS-Image takes LoRAs too."),
-        Item(symbol: "star", title: "Favorites, search, before and after",
-             text: "Star the results you want to find again, search the history, and compare an edit or an upscale with the picture it came from."),
+        Item(symbol: "timer", title: "LTX-2.5 picks the length of the clip",
+             text: "Duration from the prompt now works. If you already have LTX-2.5, it needs one small download first."),
     ]
+
+    /// The release before, told again under this one's when that one brought much more.
+    static let earlier: (version: String, items: [Item])? = ("1.12", [
+        Item(symbol: "point.3.connected.trianglepath.dotted", title: "AI assistants can use the app",
+             text: "Turn on Claude, Codex, Cursor, Windsurf or Gemini CLI in Settings › Agents, and ask for images, clips, songs or 3D objects."),
+        Item(symbol: "textformat", title: "Ideogram 4.6",
+             text: "Posters, logos and signs with exact lettering, and precise edits."),
+        Item(symbol: "app.connected.to.app.below.fill", title: "LM Studio and Draw Things",
+             text: "One writes your prompts, the other makes images: Settings › Apps."),
+        Item(symbol: "photo.on.rectangle.angled", title: "Start from a picture",
+             text: "A new image can keep the layout and colors of a Starting Image."),
+        Item(symbol: "text.below.photo", title: "A prompt from a picture",
+             text: "Describe writes the prompt that would make that picture again."),
+        Item(symbol: "square.stack.3d.up", title: "Up to three LoRAs together",
+             text: "A person and a style for instance, each with its own strength."),
+        Item(symbol: "star", title: "Favorites, search, before and after",
+             text: "Star and search your results, and compare an edit with its original."),
+    ])
 
     private enum Keys {
         /// The version whose news were last shown on this Mac.
