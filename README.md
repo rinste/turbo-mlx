@@ -395,6 +395,8 @@ a Mac app by the same author, for a more complete and professional experience: i
 AI models, on your Mac or in the cloud, connected on one visual canvas. It is free to start, and a
 one-time purchase unlocks the rest.
 
+[![The page of Node Composer, Local or Cloud AI Workflows: its canvas, its library of projects and its timeline](docs/node-composer.webp)](https://apps.apple.com/app/apple-store/id6829220474?pt=576681&ct=Youtube_Sten&mt=8)
+
 ## License
 
 Turbo MLX is released under the [MIT License with the Commons Clause](LICENSE): you are free to
