@@ -77,6 +77,8 @@ final class AppModel {
     let history = HistoryStore()
     let loraLibrary = LoRALibrary()
     let promptWriter = PromptWriter()
+    /// This launch is not the app's first on this Mac (`News`). Above the updater, which starts Sparkle.
+    let isUpdate = News.isUpdate()
     #if !SEALED
     let updater = AppUpdater()
     /// Agents' way in (Settings › Agents).
@@ -167,6 +169,8 @@ final class AppModel {
     @ObservationIgnored private var toolRetry: Task<Void, Never>?
     var viewer = ViewerSelection.live
     var alert: AppAlert?
+    /// The What's New sheet.
+    var showsNews = false
 
     /// A picture being described into the prompt (Describe Image).
     struct Description: Equatable {

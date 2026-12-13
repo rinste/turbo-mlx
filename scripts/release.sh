@@ -13,9 +13,8 @@
 # To publish a version: raise MARKETING_VERSION and CURRENT_PROJECT_VERSION in the project (Sparkle
 # compares build numbers, so the second must grow with every release; the script checks it against
 # the published one), the same version in TurboCLI.version and the plugin's manifests (`swift test`
-# in Engine names those left behind), run `swift scripts/make-acknowledgements.swift` if dependencies changed, push
-# the version's news to main (news/index.html, the What's New window: GitHub serves the old page for
-# up to five minutes, and whoever updates sooner would see that one), run
+# in Engine names those left behind), run `swift scripts/make-acknowledgements.swift` if dependencies changed, write
+# the version's news in TurboMLX/Models/News.swift (the What's New sheet: they ship in the app), run
 # this script and attach both files to a GitHub release tagged with the same version (v1.1 for
 # 1.1), not a pre-release. Publishing it is what ships the update: the app reads the appcast.xml
 # of the latest release. Signing the feed uses Sparkle's private key in the keychain (made once
@@ -53,6 +52,11 @@ xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null || {
   print -u2 "  xcrun notarytool store-credentials $PROFILE --team-id $TEAM_ID"
   exit 1
 }
+
+# The What's New sheet opens by itself after an update only for news not seen yet.
+NEWS=$(sed -nE 's/^ *static let version = "([^"]+)".*/\1/p' TurboMLX/Models/News.swift)
+MARKETING=$(sed -nE 's/.*MARKETING_VERSION = ([^;]+);.*/\1/p' TurboMLX.xcodeproj/project.pbxproj | head -1)
+[[ "$NEWS" == "$MARKETING" ]] || print -u2 "Note: the news in the app are still those of $NEWS, so $MARKETING opens no What's New sheet to those who have seen them. To tell its own, write them in TurboMLX/Models/News.swift and start again."
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
@@ -140,11 +144,5 @@ xcrun stapler staple "$DMG"
 
 step "Update feed"
 scripts/make-appcast.sh "$DMG"
-
-# The first launch of the new version opens the What's New window, with the page on GitHub; older
-# copies that open it offer the update when its title names this version.
-curl -fsL "https://raw.githubusercontent.com/rinste/turbo-mlx/main/news/index.html" 2>/dev/null |
-  grep -E "<h1[^>]*>[^<]*Turbo MLX ${VERSION//./\\.}([^.0-9]|$)" >/dev/null ||
-  print -u2 "Note: the title of the news on GitHub does not name Turbo MLX $VERSION. Push news/index.html to main before publishing the release."
 
 step "Done: $DMG and $OUT/appcast.xml, for a release tagged v$VERSION"

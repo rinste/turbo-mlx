@@ -2,11 +2,10 @@ import SwiftUI
 
 struct ContentView: View {
     @Environment(AppModel.self) private var app
-    @Environment(NewsBoard.self) private var news
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
+        @Bindable var app = app
         NavigationSplitView {
             ControlPanel()
                 .navigationSplitViewColumnWidth(min: 360, ideal: 470, max: 600)
@@ -17,10 +16,12 @@ struct ContentView: View {
         // The name stays the window's (Window menu, Mission Control) but not in the toolbar.
         .toolbar(removing: .title)
         .task {
-            if await news.opensAtLaunch() { openWindow(id: WindowID.news) }
+            // Something already up here puts the news off to the next launch.
+            guard News.areDue(isUpdate: app.isUpdate), app.alert == nil else { return }
+            News.markSeen()
+            app.showsNews = true
         }
-        // Closing this window quits the app, unless another is open: the news opened by themselves.
-        .onDisappear { dismissWindow(id: WindowID.news) }
+        .sheet(isPresented: $app.showsNews) { NewsView() }
         .alert(
             app.alert?.title ?? "",
             isPresented: Binding(get: { app.alert != nil }, set: { if !$0 { app.alert = nil } }),

@@ -27,7 +27,7 @@ and publish a version.
 | [docs/native-engine.md](docs/native-engine.md) | The case for the native engine, what is checked so far, what comes next |
 | [docs/generation-performance.md](docs/generation-performance.md) | The ways to make generation faster, ranked, with the measurements that decide each one |
 | [docs/swift-engine-plan.md](docs/swift-engine-plan.md) | Where the engine loses time, its dependencies, the fuller benchmark tables (Status) |
-| [news/index.html](news/index.html) | The page of the *What's New* window, which every copy of the app reads from GitHub |
+| [news/index.html](news/index.html) | The page of 1.12's *What's New* window, read from GitHub; later versions have theirs in `TurboMLX/Models/News.swift` |
 
 ## What Turbo MLX is
 
@@ -306,18 +306,17 @@ SwiftUI ── JSON lines (stdin/stdout) ──▶ turbo-engine serve ──▶ 
   the maintainer's keychain. Keep a copy of that key (`generate_keys -x <file>`, then somewhere
   safe): an update signed with any other key is refused by every copy of the app already out there.
   Sparkle compares build numbers, so `CURRENT_PROJECT_VERSION` must grow with every release.
-- **What's New.** The window shows `news/index.html`, read when it opens from the `main` branch on
-  GitHub (`Services/NewsBoard.swift`, `Views/NewsView.swift`): editing that file changes what
-  every copy of the app shows within about five minutes, with no release. It is a plain page
-  with its style inside and its pictures next to it; scripts do not run and links open in the
-  browser. The window opens by itself at the first launch of each new build (`CFBundleVersion`),
-  not of a new copy; offline, or with the file empty, it stays shut and the news wait for the next
-  launch. When the page's `<h1>` names a version newer than the app's (“Turbo MLX 1.12”), Sparkle
-  looks for it silently and offers it if the feed has it, so news pushed ahead of their release
-  offer nothing. Since a push to `main` is public at once, push the news of a version right before
-  publishing it. `TURBO_MLX_NEWS` shows another page, to try one before the push: serve the
-  folder (`python3 -m http.server --bind 127.0.0.1 --directory news`) and open the app with
-  `open -n --env TURBO_MLX_NEWS=http://127.0.0.1:8000/index.html "path/to/Turbo MLX.app"`.
+- **What's New.** A sheet over the main window (`Views/NewsView.swift`) with the news of a version,
+  written in `Models/News.swift` and shipped inside the app: nothing is read from the network. It
+  opens by itself once, at the first launch after an update that brings news (`News.version`
+  against the last one shown, `news.seenVersion` in the preferences), never on a Mac where the app
+  is new (`News.isUpdate`, asked before Sparkle starts, which leaves a mark of its own); something
+  already up there puts it off to the next launch. *Turbo MLX → What's New…* opens it at any time.
+  A release that leaves `News` as it was opens nothing to those who have seen it, and
+  `scripts/release.sh` says so before it builds. 1.12 showed `news/index.html` instead, read from
+  the `main` branch on GitHub: the page stays there for the copies of 1.12 still around, which show
+  a change to it within about five minutes of the push, and offer the update when its `<h1>` names
+  a newer version.
 - **Agents (MCP).** `Agents/MCPServer.swift` answers MCP's Streamable HTTP on 127.0.0.1, at a
   port picked at launch, to requests carrying a bearer token made anew each time it starts; port
   and token go to `~/.cache/turbo-mlx/mcp.json` (readable by the user alone, removed on quit),
@@ -393,7 +392,7 @@ SwiftUI ── JSON lines (stdin/stdout) ──▶ turbo-engine serve ──▶ 
 TurboMLX/
   App/        entry point, AppModel (queue, engine events, selection, persistence)
   Agents/     the MCP server, its tools, the assistants' settings files
-  Models/     catalog and families, settings, jobs, history items
+  Models/     catalog and families, settings, jobs, history items, the news of the version
   Services/   the engine process, downloads, Hugging Face cache, history
   Servers/    LM Studio and Draw Things, reached through the servers they offer
   Views/      left column, output, history, settings, log
@@ -405,7 +404,7 @@ scripts/      release.sh, embed-engine.sh, build-engine.sh, ExportOptions.plist,
               (the licenses Settings → About shows: Resources/Acknowledgements.txt), make-appcast.sh
               (a release's Sparkle feed)
 Helpers/      turbo-mlx-mcp, the stdio bridge MCP clients start (built by embed-engine.sh)
-news/         the page of the What's New window, read by the app from GitHub
+news/         the page of 1.12's What's New window, read from GitHub (later versions: Models/News.swift)
 plugins/      turbo-mlx, the plugin that teaches coding agents the turbo command line; the
               marketplaces that list it are in .claude-plugin/, .cursor-plugin/, .agents/ and
               .github/plugin/
@@ -424,7 +423,6 @@ their own.
 | Variable | What it does |
 |---|---|
 | `TURBO_MLX_HOME` | The app's data folder (history, settings' files), inside its container: `~` is the container's home there |
-| `TURBO_MLX_NEWS` | Another page for the *What's New* window, to try one before pushing it |
 | `TURBO_MLX_MCP=1` | Starts the agents' server with no assistant connected |
 | `TURBO_MLX_MCP_FOLDER` | Moves the server's files (`mcp.json`, `mcp-tools.json`) out of `~/.cache/turbo-mlx` |
 | `TURBO_MLX_MCP_HOME` | Whose assistants' settings files Settings → Agents writes (tests) |
@@ -628,8 +626,8 @@ build/bin/turbo-engine verify build/fixtures/klein    # one family's port agains
 - `TurboMLX/Resources/Acknowledgements.txt` and the dependencies: `swift
   scripts/make-acknowledgements.swift` writes it again.
 - The README's model table, the catalog, and `plugins/turbo-mlx/skills/turbo-mlx/references/models.md`.
-- `news/index.html` and what the interface really offers: it names only what a user can do from
-  the app's windows.
+- `TurboMLX/Models/News.swift` and what the interface really offers: it names only what a user can
+  do from the app's windows.
 
 ### Publishing a version
 
@@ -638,9 +636,8 @@ build/bin/turbo-engine verify build/fixtures/klein    # one family's port agains
 1. Raise `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` (Sparkle compares build numbers, so the
    second grows with every release), `TurboCLI.version` and the plugin's manifests.
 2. Run the checks above, and `swift scripts/make-acknowledgements.swift` if dependencies changed.
-3. Write the version's news in `news/index.html`, its `<h1>` naming the version, and the *What's
-   new* section of the README; push them to `main` and wait five minutes (GitHub serves the old
-   page that long).
+3. Write the version's news in `TurboMLX/Models/News.swift` (`version` and `items`) and in the
+   *What's new* section of the README, and push to `main`.
 4. Run `scripts/release.sh`: it archives, signs with the Developer ID, notarizes, staples, and
    leaves `build/release/Turbo-MLX-<version>.dmg` and `appcast.xml`.
 5. Attach both to a GitHub release tagged `v<version>`, not a pre-release. Publishing it is what

@@ -251,10 +251,9 @@ M2 is slower. The estimate on the *Generate* button learns from your own Mac aft
 ## Privacy and updates
 
 Prompts, images and videos never leave the Mac. Besides downloading the models from Hugging
-Face, the app only asks GitHub whether a newer version is out and for the page of the *What's
-New* window. LM Studio and Draw Things are
-asked on this Mac, unless Settings → Apps gives the address of another computer: then the prompt
-and the reference image go to it. The agents' server (Settings → Agents) runs only while an
+Face, the app only asks GitHub whether a newer version is out (1.12 also for its page of news).
+LM Studio and Draw Things are asked on this Mac, unless Settings → Apps gives the address of
+another computer: then the prompt and the reference image go to it. The agents' server (Settings → Agents) runs only while an
 assistant is connected, answers this Mac alone (127.0.0.1) and asks for a key made anew at
 every launch.
 
@@ -263,9 +262,8 @@ it, checks its signature and restarts with it. Settings → About can let it do 
 or turn the checks off; *Turbo MLX → Check for Updates* looks at any time. Versions before 1.1
 only point to the download page.
 
-The *What's New* window opens once after each update and tells what is new; *Turbo MLX → What's
-New* opens it at any time. If it tells about a version newer than yours, the update is offered
-there and then.
+*What's New* opens once after each update and tells what is new; *Turbo MLX → What's New* opens
+it at any time.
 
 Every image and clip says in its metadata that it was made with AI, as the EU AI Act asks of
 generated media: *Created using Generative AI* when it came from a prompt, *Edited using

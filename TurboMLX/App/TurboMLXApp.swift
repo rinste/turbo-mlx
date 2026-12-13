@@ -5,12 +5,9 @@ enum WindowID {
     static let main = "main"
     static let log = "log"
     static let acknowledgements = "acknowledgements"
-    static let news = "news"
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    /// Before the model, which starts Sparkle (`NewsBoard.isNewCopy`).
-    let news = NewsBoard()
     let model = AppModel()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -53,7 +50,6 @@ struct TurboMLXApp: App {
         Window("Turbo MLX", id: WindowID.main) {
             ContentView()
                 .environment(delegate.model)
-                .environment(delegate.news)
                 .frame(minWidth: 980, minHeight: 660)
                 .task { await delegate.model.start() }
         }
@@ -77,18 +73,6 @@ struct TurboMLXApp: App {
         }
         .defaultSize(width: 640, height: 640)
 
-        // Opened by ContentView after an update, when NewsBoard says so: never restored by macOS.
-        Window("What’s New", id: WindowID.news) {
-            NewsView()
-                .environment(delegate.model)
-                .environment(delegate.news)
-                .frame(minWidth: 480, minHeight: 360)
-        }
-        .defaultSize(width: 640, height: 600)
-        .defaultPosition(.center)
-        .defaultLaunchBehavior(.suppressed)
-        .restorationBehavior(.disabled)
-
         Settings {
             SettingsView()
                 .environment(delegate.model)
@@ -102,7 +86,11 @@ private struct GenerationCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .appInfo) {
-            Button("What’s New…") { openWindow(id: WindowID.news) }
+            Button("What’s New…") {
+                // It is a sheet of the main window, which may be closed while another is open.
+                openWindow(id: WindowID.main)
+                model.showsNews = true
+            }
         }
         #if !SEALED
         CommandGroup(after: .appInfo) {
