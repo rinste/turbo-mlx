@@ -1,4 +1,4 @@
-# Turbo MLX: AI Media Generation for Apple Silicon
+# Turbo MLX: AI Image, Video, Music & 3D for Apple Silicon
 
 **[⬇ Download the latest version](https://github.com/rinste/turbo-mlx/releases/latest)**: for Macs
 with Apple silicon (M1 or later) and macOS 15 or later.
