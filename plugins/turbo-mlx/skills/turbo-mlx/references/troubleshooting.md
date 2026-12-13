@@ -18,6 +18,9 @@ A model the app downloaded is found only if both use the same folder. `turbo doc
 folder `turbo` reads and where it came from (`models_dir_source`: the app's settings, its default,
 `TURBO_MLX_MODELS_DIR` or `--models-dir`).
 
+*--auto-duration needs one more file*: copies of LTX-2.5 downloaded up to version 1.12 lack it.
+`turbo download ltx-2.5-mlx-q4` fetches that file alone (4 MB); the rest stays as it is.
+
 ## Exit 4: not enough memory
 
 The message names the change that makes the request fit, in this order of preference:

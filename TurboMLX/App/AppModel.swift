@@ -33,6 +33,9 @@ final class AppModel {
         /// LTX's Quality mode needs its dev transformer, downloaded apart (`ModelFamily.qualityFiles`).
         case qualityNotDownloaded
         case qualityDownloading
+        /// LTX-2.5 picks the clip's length with a file that packs downloaded up to 1.12 lack
+        /// (`ModelFamily.durationFiles`).
+        case durationFileMissing
         /// A LoRA chosen for the model is not in the library any more, or not for this model.
         case loraMissing(String)
         case loraMismatch(String, base: String)
@@ -60,6 +63,7 @@ final class AppModel {
             case .upscaleTooLarge: "Choose a smaller scale: at most 4096 × 4096 pixels."
             case .qualityNotDownloaded: "Quality runs the full model: download its files once."
             case .qualityDownloading: "Waiting for the Quality files to download."
+            case .durationFileMissing: "Duration from the prompt needs a small file this copy of the model lacks: download it once, or turn it off."
             case .loraMissing(let name): "The LoRA \(name) is no longer among your LoRAs: add it again, or choose None."
             case .loraMismatch(let name, let base): "The LoRA \(name) is for \(base), not this model: choose another one, or None."
             case .drawThingsLoRA(let why): why
@@ -92,6 +96,8 @@ final class AppModel {
     private(set) var bytesOnDisk: [String: Int64] = [:]
     /// Installed models that also have the Quality mode's files (`ModelFamily.qualityFiles`).
     private(set) var qualityInstalled: Set<String> = []
+    /// Installed models that can pick a clip's length (`ModelFamily.durationFiles`).
+    private(set) var durationInstalled: Set<String> = []
     /// Model to generate with once its Quality files are downloaded.
     @ObservationIgnored private var generateAfterQuality: String?
     let locator = ModelLocator()
@@ -410,10 +416,14 @@ final class AppModel {
         describerLocation = locator.location(of: ModelCatalog.describer)
         installed = found
         bytesOnDisk = bytes
-        qualityInstalled = Set(found.compactMap { id, url in
-            guard let model = models.first(where: { $0.id == id }), !model.family.qualityFiles.isEmpty else { return nil }
-            return model.family.qualityFiles.allSatisfy { FileManager.default.fileExists(atPath: url.appending(path: $0).path) } ? id : nil
-        })
+        qualityInstalled = Set(models.filter { Self.has($0.family.qualityFiles, in: found[$0.id]) }.map(\.id))
+        durationInstalled = Set(models.filter { Self.has($0.family.durationFiles, in: found[$0.id]) }.map(\.id))
+    }
+
+    /// Whether an installed model's folder has the files of one of its modes, if it has such a mode.
+    private static func has(_ files: [String], in folder: URL?) -> Bool {
+        guard let folder, !files.isEmpty else { return false }
+        return ModelLocator.hasFiles(files, in: folder)
     }
 
     func hasQualityFiles(_ model: ModelDescriptor) -> Bool { qualityInstalled.contains(model.id) }
@@ -437,7 +447,7 @@ final class AppModel {
         downloads.start(model, locator: locator)
     }
 
-    /// Downloads the selected model, then generates with the current prompt.
+    /// Downloads the selected model, or the files it lacks, then generates with the current prompt.
     func downloadAndGenerate() {
         guard let model = selectedModel else { return }
         let isEmpty = model.family.takesPrompt ? settings.trimmedPrompt.isEmpty : !hasReferenceImage
@@ -618,6 +628,7 @@ final class AppModel {
         if settings.fullPipeline(for: model), !hasQualityFiles(model) {
             return downloads.qualityProgress(model) != nil ? .qualityDownloading : .qualityNotDownloaded
         }
+        if settings.autoDuration(for: model.family), !durationInstalled.contains(model.id) { return .durationFileMissing }
         if model.family.requiresReferenceImage, !hasReferenceImage(in: settings) { return .missingReference }
         if model.family.takesPrompt, settings.trimmedPrompt.isEmpty { return .emptyPrompt }
         if model.family.isSong, settings.songLyrics.isEmpty { return .emptyLyrics }

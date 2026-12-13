@@ -190,6 +190,44 @@ import Testing
         #expect(fetcher.requests.flatMap { $0.flatMap(\.patterns) }.contains { $0.contains("distilled") })
     }
 
+    /// LTX-2.5 picks a clip's length with a file the app up to 1.12 did not download: a copy without
+    /// it is still complete, `--auto-duration` says what it needs, and only that file is missing.
+    @Test func autoDurationNeedsTheFileOlderCopiesLack() {
+        let scratch = Scratch()
+        let ltx = catalogModel("dgrauet/ltx-2.5-mlx-q4")
+        install(ltx, in: scratch.hub)
+        let clip = ["generate", "ltx-2.5-mlx-q4", "a chef flips a pancake", "--duration", "2"]
+
+        let backend = FakeBackend()
+        #expect(run(clip, environment(scratch), backend: backend, captured: Captured()) == 0)
+        #expect(backend.commands.count == 1)
+
+        let refused = Captured()
+        #expect(run(clip + ["--auto-duration"], environment(scratch), backend: backend, captured: refused) == ExitCode.modelUnavailable.rawValue)
+        #expect(refused.err.contains("turbo download \(ltx.id)"), "\(refused.err)")
+        #expect(backend.commands.count == 1)
+
+        let fetcher = FakeFetcher()
+        let fetched = Captured()
+        #expect(run(clip + ["--auto-duration", "--yes"], environment(scratch), backend: backend, fetcher: fetcher, captured: fetched) == 0,
+                "\(fetched.err)")
+        #expect(fetcher.requests.flatMap { $0.flatMap(\.patterns) }.contains("duration_head.safetensors"))
+        #expect(fetched.err.contains("(4 MB)"), "\(fetched.err)")
+        #expect(backend.commands.count == 2)
+
+        // Now it is there: nothing more to fetch.
+        #expect(run(["download", "ltx-2.5-mlx-q4"], environment(scratch), fetcher: fetcher, captured: Captured()) == 0)
+        #expect(fetcher.requests.count == 1)
+    }
+
+    @Test func downloadCompletesACopyWithoutItsDurationFile() {
+        let scratch = Scratch()
+        install(catalogModel("dgrauet/ltx-2.5-mlx-q4"), in: scratch.hub)
+        let fetcher = FakeFetcher()
+        #expect(run(["download", "ltx-2.5-mlx-q4"], environment(scratch), fetcher: fetcher, captured: Captured()) == 0)
+        #expect(fetcher.requests.count == 1)
+    }
+
     @Test func modelsListsTheCatalogWithWhatIsInstalled() {
         let scratch = Scratch()
         install(zImage, in: scratch.hub)

@@ -173,10 +173,13 @@ struct Session {
     func ensureInstalled(_ model: ModelDescriptor, quality: Bool = false) throws -> URL {
         // Quality mode's file goes with the model: the model (and its companion) first.
         if quality, locator.installedLocation(of: model) == nil { try ensureInstalled(model) }
-        if !quality, let location = locator.installedLocation(of: model) { return location }
-        if quality, let location = locator.installedLocation(of: model),
-           ModelLocator.hasFiles(model.family.qualityFiles, in: location) { return location }
-        let size = model.sizeBytes.map { " (\(Bytes.format($0)))" } ?? ""
+        let installed = locator.installedLocation(of: model)
+        if let installed, ModelLocator.hasFiles(quality ? model.family.qualityFiles : model.family.durationFiles, in: installed) {
+            return installed
+        }
+        // Installed without its duration file (the app up to 1.12 left it out): that one alone is fetched.
+        let bytes = quality ? model.qualitySizeBytes : installed == nil ? model.sizeBytes : ModelFamily.durationFileBytes
+        let size = bytes.map { " (\(Bytes.format($0)))" } ?? ""
         console.note("downloading \(model.id)\(size) into \(folder.hub.path)")
         let progress = Progress(console: console, label: "download")
         try fetcher.fetch(model, parts: DownloadPart.parts(for: model, quality: quality), hubCache: folder.hub) { bytes, total in
@@ -245,6 +248,12 @@ struct Session {
                 throw CLIError(.modelUnavailable, "Quality mode needs one more file. Run: turbo download \(model.id) --quality (or add --yes)")
             }
             location = try ensureInstalled(model, quality: true)
+        }
+        if options.autoDuration, let folder = location, !ModelLocator.hasFiles(model.family.durationFiles, in: folder) {
+            guard options.yes else {
+                throw CLIError(.modelUnavailable, "--auto-duration needs one more file (\(Bytes.format(ModelFamily.durationFileBytes))). Run: turbo download \(model.id) (or add --yes)")
+            }
+            location = try ensureInstalled(model)
         }
         guard let modelPath = location else { throw CLIError(.modelUnavailable, "\(model.id) is not downloaded") }
 

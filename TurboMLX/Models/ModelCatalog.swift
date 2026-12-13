@@ -69,6 +69,11 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
     /// LTX-2.5 can pick a clip's length from its prompt (its DurationHead).
     var picksDuration: Bool { self == .ltx25 }
 
+    /// The DurationHead's file. It comes with the model, but the app up to 1.12 left it out: a pack
+    /// it downloaded is complete without it, and gets it the first time the length is to be picked.
+    var durationFiles: [String] { picksDuration ? ["duration_head.safetensors"] : [] }
+    static let durationFileBytes: Int64 = 3_808_462
+
     /// The sides of an image are multiples of this: 16 for most (a DiT's 2 × 2 patches of 8-pixel
     /// latents), 32 for SenseNova, whose tokens are 32 × 32 pixels; a clip's, 64 (`videoSize`), and Draw
     /// Things', which sizes its pictures so.
@@ -240,7 +245,7 @@ nonisolated enum ModelFamily: String, Codable, Hashable, Sendable, CaseIterable 
                     "transformer-distilled.safetensors", "connector.safetensors", "text_encoder.safetensors",
                     "text_encoder_config.json", "tokenizer.json", "tokenizer_config.json", "vae_decoder_conv.safetensors",
                     "vae_encoder_conv.safetensors", "audio_vae.safetensors", "vocoder.safetensors",
-                    "spatial_upscaler_x2_v1_0.safetensors", "spatial_upscaler_x2_v1_0_config.json"]
+                    "spatial_upscaler_x2_v1_0.safetensors", "spatial_upscaler_x2_v1_0_config.json"] + durationFiles
         case .seedVR2: return ["README.md"] + Self.seedVR2Files
         case .senseNova: return ["README.md", "config.json", "model.safetensors.index.json", "model-*.safetensors", "tokenizer.json"]
         // With the licences: Idol's (Apache 2.0), its NOTICE, DINOv3's own.
@@ -611,7 +616,7 @@ enum ModelCatalog {
             family: .ltx25,
             source: .huggingFace(repo: "dgrauet/ltx-2.5-mlx-q4"),
             revision: "e9a20add8c5937fcab635fb8e7a52926487a5776",
-            sizeBytes: 28_760_512_454,
+            sizeBytes: 28_764_320_916,
             qualitySizeBytes: 11_320_034_990,
             license: "LTX-2 Community",
             recommendedMemoryGB: 32,

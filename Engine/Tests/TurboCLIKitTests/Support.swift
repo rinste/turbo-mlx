@@ -117,6 +117,13 @@ final class FakeFetcher: ModelFetching, @unchecked Sendable {
         requests.append(parts)
         if let failure { throw failure }
         install(model, in: hubCache)
+        // And the files asked for by name, beyond those a complete copy must have.
+        for part in parts {
+            let folder = ModelLocator(hubCache: hubCache).repoFolder(part.repo).appending(path: "snapshots/\(part.revision)", directoryHint: .isDirectory)
+            for file in part.patterns where !file.contains("*") && !FileManager.default.fileExists(atPath: folder.appending(path: file).path) {
+                write("{}", to: folder.appending(path: file))
+            }
+        }
         progress(10, 10)
     }
 }

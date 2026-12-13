@@ -502,6 +502,8 @@ enum MCPTools {
         case .qualityNotDownloaded?:
             let size = model.qualitySizeBytes.map { String(format: " (%.1f GB)", Double($0) / 1e9) } ?? ""
             throw MCPToolError("Mode quality needs \(model.shortName)'s full model, which is not downloaded: ask the user to download it in Turbo MLX, under Clip › Quality\(size), or use mode fast.")
+        case .durationFileMissing?:
+            throw MCPToolError("auto_duration needs a small file that this copy of \(model.shortName) lacks: ask the user to turn on Duration from the prompt in Turbo MLX, under Clip, and press Download, or leave auto_duration out.")
         case let blocker?:
             throw MCPToolError(blocker.hint)
         }

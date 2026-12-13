@@ -2933,6 +2933,11 @@ private struct GenerateBar: View {
             let percent = model.flatMap { app.downloads.qualityProgress($0)?.fraction }.map { " · \(Int($0 * 100))%" } ?? ""
             wideButton("Downloading\(percent)", systemImage: "arrow.down.circle") {}
                 .disabled(true)
+        case .durationFileMissing:
+            // The model's own download: what is there already stays, only the missing file is fetched.
+            wideButton("\(app.settings.trimmedPrompt.isEmpty ? "Download" : "Download and Generate") · \(Format.bytes(ModelFamily.durationFileBytes))",
+                       systemImage: "arrow.down.circle") { app.downloadAndGenerate() }
+                .disabled(model?.repo == nil)
         case .noModel, .missingReference, .emptyPrompt, .emptyLyrics, .upscaleTooLarge, .notEnoughMemory, .loraMissing, .loraMismatch,
              .drawThingsLoRA, .appNotRunning, .writingPrompt, .describingPicture:
             wideButton(generateTitle, systemImage: generateSymbol, note: note) {}
