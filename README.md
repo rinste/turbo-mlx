@@ -38,7 +38,7 @@ prompts and pictures never leave it.
 - **LM Studio writes your prompts:** *Write* turns a few words, in any language, into a full
   prompt for the model you chose.
 - **Draw Things in the model picker:** its models and its LoRAs make the image, which lands in
-  your history.
+  your history. See [how to connect both](#connect-lm-studio-and-draw-things).
 - **Up to three LoRAs together**, a person and a style for instance, and LoRAs for MOSS-Image.
 - **Before and after:** compare an edit or an upscale with the picture it came from (⌥⌘C).
 - **Favorites and search:** star the results you want to find again (⌘D), and search the history
@@ -74,6 +74,42 @@ until it is done. To free the space again, use *Move to Trash…* in the ⋯ men
 
 **You need** a Mac with Apple silicon, macOS 15 or later, at least 16 GB of memory (the bigger
 models want more, see the table) and room on the disk for the models you pick.
+
+### Connect LM Studio and Draw Things
+
+Both are separate apps, and optional: [LM Studio](https://lmstudio.ai) writes your prompts,
+[Draw Things](https://drawthings.ai) makes images with its own models. Turn on the server in the
+other app, then open **Settings → Apps** (⌘,) in Turbo MLX: its *Status* turns green. With
+everything on the same Mac there is no address to type.
+
+**LM Studio**
+
+1. In LM Studio, download a language model. One that reads pictures can also write a prompt from a
+   picture (*Describe*).
+2. Open *Developer* and turn on *Start server*.
+3. In Turbo MLX, Settings → Apps now says *Running* and lists your language models. If not, click
+   *Refresh*.
+4. Type a few words in the prompt, in any language, and click **Write**, next to *Prompt*. Its menu
+   picks which model writes; ⌘Z brings your words back.
+
+**Draw Things**
+
+1. In Draw Things' settings, turn on *API Server* and choose its *Protocol*:
+   - **gRPC**, the better choice: leave *Transport Layer Security* on and turn on *Enable Model
+     Browsing*. You pick any of its models and LoRAs in Turbo MLX, and see each step as it goes.
+   - **HTTP**: the image is made with the model, the LoRAs and the settings selected in Draw Things.
+2. In Turbo MLX, Settings → Apps now says *Running, over gRPC* (or *HTTP*). If not, click *Refresh*.
+3. Open the model picker, at the bottom left, choose a model under *Draw Things* and press
+   **Generate**. The image lands in your history.
+
+**On another Mac of your network:** let its server answer other computers (*Serve on Local Network*
+in LM Studio; *IP* at *0.0.0.0* in Draw Things), then type its address in *Address*, for instance
+`192.168.1.20:1234` for LM Studio, `192.168.1.20:7859` for Draw Things over gRPC or `:7860` over
+HTTP. If macOS asks, let Turbo MLX reach the local network. Your prompt and reference picture then go
+to that Mac.
+
+*API token* and *Shared secret* stay empty unless you turned on *Require Authentication* in LM Studio
+or set a *Shared Secret* in Draw Things. They are kept in the keychain.
 
 ## Using the app
 
