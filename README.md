@@ -387,6 +387,14 @@ and how to build, check and release the app.
 - **Engine Log** (⌥⌘L): what the engine prints, warnings included.
 - Settings (⌘,) → Engine: the engine's versions and executable, restart.
 
+## Supporting the project
+
+Turbo MLX is free. If you would like to support it, have a look at
+[Node Composer](https://apps.apple.com/app/apple-store/id6829220474?pt=576681&ct=Youtube_Sten&mt=8),
+a Mac app by the same author, for a more complete and professional experience: images, videos and
+AI models, on your Mac or in the cloud, connected on one visual canvas. It is free to start, and a
+one-time purchase unlocks the rest.
+
 ## License
 
 Turbo MLX is released under the [MIT License with the Commons Clause](LICENSE): you are free to
